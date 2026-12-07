@@ -1089,6 +1089,7 @@ class TipSpec:
     mesh: str
     reach_mm: float
     length_mm: float
+    variants: tuple["TipSpec", ...] = ()
 
 
 TIP_RGBA = "0.95 0.96 0.97 0"
@@ -1102,10 +1103,13 @@ def _mounted_tip(prefix: str, x: float, y: float, tip: TipSpec) -> list[str]:
     end = -tip.reach_mm * MM
     appearance = ('material="labware_pe_tip" rgba="0.52 0.59 0.62 0"'
                   if tip.mesh.endswith("_open") else f'rgba="{TIP_RGBA}"')
-    return [
+    geoms = [
         f'<geom name="{prefix}" type="mesh" mesh="{tip.mesh}" pos="{_v(x, y, end)}" {appearance} group="0"/>',
         f'<geom name="{prefix}_liquid" type="cylinder" pos="{_v(x, y, end + 0.002)}" size="{_v(TIP_LIQUID_R, 0.0005)}" rgba="{TIP_LIQUID_RGBA}" group="0"/>',
     ]
+    for index, variant in enumerate(tip.variants, 1):
+        geoms += _mounted_tip(f"{prefix}_v{index}", x, y, variant)
+    return geoms
 
 
 def pipette_1000_body(book: AssetBook, tip: TipSpec | None = None, face: str = "label_1000") -> str:

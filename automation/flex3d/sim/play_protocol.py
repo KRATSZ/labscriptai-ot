@@ -162,15 +162,31 @@ class Scene:
                 self.rack[lw.key] = {w: _id(model, G, f"{lw.key}_{w}") for w in lw.labware.wells}
         self.tips: dict[str, list[tuple[int, int, np.ndarray]]] = {}
         self.tip_table: dict[str, tuple[np.ndarray, np.ndarray, float]] = {}
+        self.tip_variants = {}
+        self.tip_end_sites = {}
         single_tip = {"pipette_1000": "pipette_1000_tip", "pipette_1000_left": "pipette_1000_left_tip"}
         eight_tip = {"pipette_8": "pipette_8_tip", "pipette_8_right": "pipette_8r_tip"}
         for pip in run.pipettes.values():
+            if pip.tip is None:
+                continue
             if pip.tool in single_tip:
                 names = [single_tip[pip.tool]]
             else:
                 names = [f"{eight_tip[pip.tool]}_{r}" for r in NOZZLE_ROWS]
-            self.tips[pip.tool] = [(_id(model, G, n), _id(model, G, f"{n}_liquid"), model.geom_pos[_id(model, G, n)].copy()) for n in names]
+            variants = {}
+            for index, tip in enumerate(pip.tip_types or [pip.tip]):
+                variant_names = [f"{n}_v{index}" if index else n for n in names]
+                geoms = [(_id(model, G, n), _id(model, G, f"{n}_liquid"), model.geom_pos[_id(model, G, n)].copy()) for n in variant_names]
+                variants[tip] = (geoms, self._tip_volume_table(tip))
+            self.tip_variants[pip.tool] = variants
+            self.tips[pip.tool] = variants[pip.tip][0]
             self.tip_table[pip.tool] = self._tip_volume_table(pip.tip)
+            site_names = {
+                "pipette_1000": ["tip_end"], "pipette_1000_left": ["tip_left_end"],
+                "pipette_8": [f"tip_8_end_{r}" for r in NOZZLE_ROWS],
+                "pipette_8_right": [f"tip_8r_end_{r}" for r in NOZZLE_ROWS],
+            }
+            self.tip_end_sites[pip.tool] = [_id(model, mujoco.mjtObj.mjOBJ_SITE, n) for n in site_names[pip.tool]]
         self.lids = {m.key: _id(model, G, f"{m.key}_lid") for m in run.modules.values()
                      if m.lid_mm and mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f'{m.key}_detail_lid') < 0}
         from sim.flex_module_assets import ModuleMotion
@@ -231,8 +247,16 @@ class Scene:
             for well, gid in wells.items():
                 if well not in present:
                     m.geom_rgba[gid, 3] = 0.0
-        for tool, geoms in self.tips.items():
-            heights, table, reach = self.tip_table[tool]
+        for tool, variants in self.tip_variants.items():
+            tip = state.tips.get(tool) or next(iter(variants))
+            geoms, (heights, table, reach) = variants[tip]
+            self.tips[tool] = geoms
+            self.tip_table[tool] = (heights, table, reach)
+            for variant_geoms, _ in variants.values():
+                for tip_id, liquid_id, _ in variant_geoms:
+                    m.geom_rgba[tip_id, 3] = m.geom_rgba[liquid_id, 3] = 0.0
+            # Sites and clearance must use the same current reach as the mesh.
+            m.site_pos[self.tip_end_sites[tool], 2] = -reach * MM
             fall = state.falling.get(tool, 0.0)
             for k, (tip_id, liquid_id, base) in enumerate(geoms):
                 mounted = state.mounted[tool][k]

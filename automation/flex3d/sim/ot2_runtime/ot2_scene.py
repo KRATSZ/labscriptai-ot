@@ -1327,7 +1327,7 @@ def _module_spec_geoms(mod, book) -> list[str]:
     return geoms
 
 
-def _head_body(mount: str, spec, tip, tip_mesh: str | None, book) -> str:
+def _head_body(mount: str, spec, tip, tip_mesh: str | None, book, variants=()) -> str:
     """One mounted pipette: look geoms, needles, per-nozzle tips and the sites.
 
     The body origin is nozzle A. The look geoms come from ``ot2_shell`` in the
@@ -1346,7 +1346,6 @@ def _head_body(mount: str, spec, tip, tip_mesh: str | None, book) -> str:
 
     tool = f"pipette_{mount}"
     model = spec.model or "p300_single_gen2"
-    tip_names = []
     geoms = shell.pipette_body(book, model, prefix=tool, include_nozzles=False)
     # A mounted head has a short rear slide shoe that follows its own Z
     # stroke into the fixed carriage guide.  The fixed guide is intentionally
@@ -1381,15 +1380,16 @@ def _head_body(mount: str, spec, tip, tip_mesh: str | None, book) -> str:
         if tip is None:
             continue
         name = f"{tool}_tip" if n == 1 else f"{tool}_tip_{NOZZLE_ROWS[k]}"
-        tip_names.append(name)
-        geoms.append(
-            f'<geom name="{name}" type="mesh" mesh="{tip_mesh}" '
-            f'pos="0 {_f(y)} {_f(-tip.reach_mm * MM)}" rgba="{TIP_RGBA}" material="ot2_tip_clear" contype="0" conaffinity="0"/>'
-        )
-        geoms.append(
-            f'<geom name="{name}_liquid" type="capsule" pos="0 {_f(y)} {_f(-tip.reach_mm * MM / 2)}" '
-            f'size="0.0015 {_f(tip.reach_mm * MM / 2)}" rgba="0.3 0.5 0.9 0" contype="0" conaffinity="0"/>'
-        )
+        for index, (dims, mesh) in enumerate([(tip, tip_mesh), *variants]):
+            variant_name = f"{name}_v{index}" if index else name
+            geoms.append(
+                f'<geom name="{variant_name}" type="mesh" mesh="{mesh}" '
+                f'pos="0 {_f(y)} {_f(-dims.reach_mm * MM)}" rgba="{TIP_RGBA}" material="ot2_tip_clear" contype="0" conaffinity="0"/>'
+            )
+            geoms.append(
+                f'<geom name="{variant_name}_liquid" type="capsule" pos="0 {_f(y)} {_f(-dims.reach_mm * MM / 2)}" '
+                f'size="0.0015 {_f(dims.reach_mm * MM / 2)}" rgba="0.3 0.5 0.9 0" contype="0" conaffinity="0"/>'
+            )
     end_z = -tip.reach_mm * MM if tip is not None else 0.0
     sites = [
         f'<site name="tip_{mount}" pos="0 0 0" size="0.004"/>',
@@ -1576,7 +1576,10 @@ def build_spec_xml(deck: Deck, spec, book, rack_meshes: dict[str, str], head_mes
     carriage_box = _hit("carriage_box", *parts["carriage"])
     tips_by_tool = spec.tips
     heads = "\n".join(
-        _head_body(m.mount, m, tips_by_tool.get(m.tool), head_meshes.get(m.tool), book) for m in spec.mounts
+        _head_body(m.mount, m, tips_by_tool.get(m.tool), head_meshes.get(m.tool), book,
+                   [(tip, _ot2_tip_mesh(book, tip.length_mm, tip.top_diameter_mm))
+                    for tip in spec.tip_types.get(m.tool, ()) if tip != tips_by_tool.get(m.tool)])
+        for m in spec.mounts
     )
     bridge = shell.bridge_geoms(book)
     carriage = shell.carriage_geoms(book)

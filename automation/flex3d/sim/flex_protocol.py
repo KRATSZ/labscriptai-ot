@@ -162,7 +162,9 @@ class PipetteRun:
     name: str
     mount: str
     tool: str
+    # Initial shape for scene construction; current shape lives in State.tips.
     tip: TipDims | None = None
+    tip_types: list[TipDims] = field(default_factory=list)
 
     @property
     def channels(self) -> int:
@@ -384,9 +386,10 @@ def load_analysis(path: Path, deck: Deck) -> ProtocolRun:
             pip = pipettes[params["pipetteId"]]
             rack = labware[params["labwareId"]].labware
             dims = TipDims(float(result["tipLength"]), rack.tip_length, float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius))
-            if pip.tip is not None and abs(pip.tip.reach_mm - dims.reach_mm) > 1e-6:
-                raise ProtocolError(f"{pip.name} uses tips of two lengths; the scene mounts one")
-            pip.tip = dims
+            if pip.tip is None:
+                pip.tip = dims
+            if dims not in pip.tip_types:
+                pip.tip_types.append(dims)
         elif kind in ("moveToAddressableArea", "moveToAddressableAreaForDropTip"):
             name = params["addressableAreaName"]
             if name in bins:
@@ -469,6 +472,8 @@ class State:
     unknown_sources: dict[tuple[str, str], str] = field(default_factory=dict)
     rack: dict[str, set[str]] = field(default_factory=dict)
     mounted: dict[str, list[bool]] = field(default_factory=dict)
+    # Current geometry per tool, retained through ejection and switched at seating.
+    tips: dict[str, TipDims] = field(default_factory=dict)
     tip_liquid: dict[str, list[dict[str, float]]] = field(default_factory=dict)
     falling: dict[str, float] = field(default_factory=dict)
     origin: dict[str, tuple[float, float, float]] = field(default_factory=dict)
@@ -691,8 +696,11 @@ class Planner:
             lw = self.run.by_key(state.held).labware
             return lw.grip_z - PADDLE_HALF_MM
         if any(state.mounted[tool]):
-            return self._pipette(tool).tip.reach_mm
+            return self._tip(tool, state).reach_mm
         return 0.0
+
+    def _tip(self, tool: str, state: State) -> TipDims:
+        return state.tips.get(tool) or self._pipette(tool).tip
 
     def _pipette(self, tool: str) -> PipetteRun:
         return next(p for p in self.run.pipettes.values() if p.tool == tool)
@@ -831,7 +839,7 @@ class Planner:
         if tool in EIGHT_TOOLS and centered:
             y += CENTER_OFFSET_MM
         if with_tip:
-            z += self._pipette(tool).tip.reach_mm
+            z += self._tip(tool, self.state).reach_mm
         return (x, y, z)
 
     # -- commands
@@ -870,7 +878,7 @@ class Planner:
                     continue
                 mix = state.wells.setdefault(well, {})
                 info = self.run.by_key(well[0]).labware.wells[well[1]]
-                reach = self._pipette(tool).tip.reach_mm
+                reach = self._tip(tool, state).reach_mm
                 if site[2] - reach > state.origin[well[0]][2] + info.z + info.depth + 1e-6:
                     continue  # Above the opening is air, never an inferred liquid source.
                 if _vol(mix) + 1e-6 < volume:
@@ -898,10 +906,13 @@ class Planner:
 
     def _pick_up(self, index: int, params, result) -> None:
         tool, _ = self._arrive_at_well(index, params, result, with_tip=False)
-        pip = self._pipette_cmd(params)
-        overlap = pip.tip.length_mm - pip.tip.reach_mm
+        rack = self.run.labware[params["labwareId"]].labware
+        tip = TipDims(float(result["tipLength"]), rack.tip_length,
+                      float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius))
+        overlap = tip.length_mm - tip.reach_mm
         site = self._site_mm(self.q, tool)
         state = self.state.copy()
+        state.tips[tool] = tip
         for k, well in enumerate(self.wells_under(tool, site, state)):
             if well is None or well[1] not in state.rack.get(well[0], set()):
                 self.warnings.append(f"command {index + 1}: nozzle {k + 1} finds no tip at {well}")
@@ -1219,6 +1230,7 @@ def scene_spec(plan_: Plan) -> SceneSpec:
         modules=list(run.modules.values()),
         liquid_wells=set(plan_.liquid_wells),
         tips=tips,
+        tip_types={p.tool: tuple(p.tip_types) for p in run.pipettes.values()},
         title=run.title,
         tools=tools,
         faces=faces,

@@ -631,6 +631,7 @@ class SceneSpec:
     tools: tuple[str, ...] = ()
     # Front-label texture per tool: (volume string, channel count string).
     faces: dict[str, tuple[str, str]] = field(default_factory=dict)
+    tip_types: dict[str, tuple[TipDims, ...]] = field(default_factory=dict)
 
 
 def liquid_column(well: Well, height_mm: float) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
@@ -961,11 +962,15 @@ def build_xml(deck: Deck, spec: SceneSpec, assets: Path = ASSETS) -> str:
     ranges = layout.joint_ranges()
     pe_tips = {(lw.labware.tip_length, 2 * lw.labware.wells["A1"].radius)
                for lw in spec.placed if lw.labware.load_name in PE_TIPRACKS}
-    tips = {
-        tool: flex_shell.TipSpec(book.tip_mesh(d.length_mm, d.top_diameter_mm,
-                                hollow=(d.length_mm, d.top_diameter_mm) in pe_tips), d.reach_mm, d.length_mm)
-        for tool, d in spec.tips.items()
-    }
+    def tip_spec(d: TipDims) -> flex_shell.TipSpec:
+        return flex_shell.TipSpec(book.tip_mesh(d.length_mm, d.top_diameter_mm,
+                                 hollow=(d.length_mm, d.top_diameter_mm) in pe_tips), d.reach_mm, d.length_mm)
+
+    tips = {}
+    for tool, d in spec.tips.items():
+        primary = tip_spec(d)
+        tips[tool] = flex_shell.TipSpec(primary.mesh, primary.reach_mm, primary.length_mm,
+                                      tuple(tip_spec(v) for v in spec.tip_types.get(tool, ()) if v != d))
     faces = {
         tool: flex_shell.pipette_face_material(book, tool, volume, channels)
         for tool, (volume, channels) in spec.faces.items()

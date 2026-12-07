@@ -175,6 +175,7 @@ class Scene:
         self.tips: dict[str, list[tuple[int, int, np.ndarray]]] = {}
         self.tip_table: dict[str, tuple[np.ndarray, np.ndarray, float]] = {}
         self.tip_reach: dict[str, float] = {}
+        self.tip_variants = {}
         for tool, mount in self.mount_of.items():
             n = self.channels[tool]
             pip = next(p for p in run.pipettes.values() if p.tool == tool)
@@ -183,10 +184,14 @@ class Scene:
                 self.tip_reach[tool] = 0.0
                 continue
             names = [f"{tool}_tip"] if n == 1 else [f"{tool}_tip_{row}" for row in NOZZLE_ROWS]
-            self.tips[tool] = [
-                (_id(model, G, name), _id(model, G, f"{name}_liquid"), model.geom_pos[_id(model, G, name)].copy())
-                for name in names
-            ]
+            variants = {}
+            for index, tip in enumerate(pip.tip_types or [pip.tip]):
+                variant_names = [f"{name}_v{index}" if index else name for name in names]
+                geoms = [(_id(model, G, name), _id(model, G, f"{name}_liquid"), model.geom_pos[_id(model, G, name)].copy())
+                         for name in variant_names]
+                variants[tip] = (geoms, FlexScene._tip_volume_table(tip))
+            self.tip_variants[tool] = variants
+            self.tips[tool] = variants[pip.tip][0]
             self.tip_reach[tool] = pip.tip.reach_mm * 0.001 if pip.tip else 0.0
             self.tip_table[tool] = FlexScene._tip_volume_table(pip.tip)
         self.base_rgba = model.geom_rgba.copy()
@@ -328,10 +333,17 @@ class Scene:
             for well, gid in wells.items():
                 if well not in present:
                     m.geom_rgba[gid, 3] = 0.0
-        for tool, geoms in self.tips.items():
-            if not geoms:
-                continue
-            heights, table, reach = self.tip_table[tool]
+        for tool, variants in self.tip_variants.items():
+            tip = state.tips.get(tool) or next(iter(variants))
+            geoms, (heights, table, reach) = variants[tip]
+            self.tips[tool] = geoms
+            self.tip_table[tool] = (heights, table, reach)
+            self.tip_reach[tool] = reach * MM
+            site = _id(m, mujoco.mjtObj.mjOBJ_SITE, f"tip_{self.mount_of[tool]}_end")
+            m.site_pos[site, 2] = -reach * MM
+            for variant_geoms, _ in variants.values():
+                for tip_id, liquid_id, _ in variant_geoms:
+                    m.geom_rgba[tip_id, 3] = m.geom_rgba[liquid_id, 3] = 0.0
             fall = state.falling.get(tool, 0.0)
             for k, (tip_id, liquid_id, base) in enumerate(geoms):
                 mounted = state.mounted[tool][k]
