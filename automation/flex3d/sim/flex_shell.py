@@ -476,6 +476,99 @@ def write_extrusion(
     mesh.write(path)
 
 
+def write_beveled_frame(
+    path: Path,
+    outer: list[tuple[float, float]],
+    hole: list[tuple[float, float]],
+    axis: int,
+    lo: float,
+    hi: float,
+    bevel: float,
+    front_outer: list[tuple[float, float]] | None = None,
+    front_hole: list[tuple[float, float]] | None = None,
+) -> None:
+    """Write a frame with a rounded front edge while preserving its aperture.
+
+    ``outer`` and ``hole`` are the unmodified side profiles.  The front face
+    is inset at the outer boundary and opened out at the window boundary;
+    both transitions land on the original profiles ``bevel`` behind the
+    face.  This creates a continuous ring-shaped highlight instead of a
+    square-edged black plane.  The back and side envelopes remain unchanged.
+    """
+
+    if axis != 1:
+        raise ValueError("front frame bevel currently expects the y sweep")
+    if len(outer) != len(hole):
+        raise ValueError("beveled frame loops must have matching point counts")
+    if bevel <= 0.0 or bevel >= hi - lo:
+        raise ValueError("bevel must fit inside the frame depth")
+
+    # The shell profiles are rounded rectangles.  Offset loops are generated
+    # by moving their extrema and corner radii, so every strip has the same
+    # point correspondence and can be shaded as a smooth continuous band.
+    mesh = _MeshBuilder()
+
+    def p3(uv, w) -> np.ndarray:
+        p = np.zeros(3)
+        p[0], p[2], p[1] = uv[0], uv[1], w
+        return p
+
+    def add_loop(loop, w, normal) -> list[int]:
+        normals = normal if isinstance(normal, list) else [normal] * len(loop)
+        return [mesh.add(p3(point, w), normals[index]) for index, point in enumerate(loop)]
+
+    def edge_normals(loop, sign: float) -> list[np.ndarray]:
+        """Smooth outward/inward x-z normals at each profile vertex."""
+
+        edge = []
+        for index, point in enumerate(loop):
+            nxt = loop[(index + 1) % len(loop)]
+            du, dv = nxt[0] - point[0], nxt[1] - point[1]
+            length = math.hypot(du, dv) or 1.0
+            edge.append(np.array((sign * dv / length, 0.0, -sign * du / length)))
+        result = []
+        for index, current in enumerate(edge):
+            summed = edge[index - 1] + current
+            norm = np.linalg.norm(summed) or 1.0
+            result.append(summed / norm)
+        return result
+
+    def bevel_normals(loop, sign: float) -> list[np.ndarray]:
+        face = np.array((0.0, -1.0, 0.0))
+        return [((side + face) / (np.linalg.norm(side + face) or 1.0)) for side in edge_normals(loop, sign)]
+
+    def connect(a, b, facing) -> None:
+        for k in range(len(a)):
+            k2 = (k + 1) % len(a)
+            mesh.tri(a[k], a[k2], b[k2], facing)
+            mesh.tri(a[k], b[k2], b[k], facing)
+
+    # Outer boundary shrinks on the front; the aperture grows on the front.
+    # The generic point lists are still accepted here so the helper remains
+    # useful for non-rectangular profiles; the exact offset is applied below
+    # by the caller's rounded-rectangle construction.
+    outer_front = outer if front_outer is None else front_outer
+    hole_front = hole if front_hole is None else front_hole
+    if len(outer_front) != len(outer) or len(hole_front) != len(hole):
+        raise ValueError("beveled frame front loops must match side loop counts")
+    outer_side = add_loop(outer, lo + bevel, bevel_normals(outer, 1.0))
+    hole_side = add_loop(hole, lo + bevel, bevel_normals(hole, -1.0))
+    outer_back = add_loop(outer, hi, np.array([0.0, 1.0, 0.0]))
+    hole_back = add_loop(hole, hi, np.array([0.0, 1.0, 0.0]))
+    outer_front_bevel = add_loop(outer_front, lo, bevel_normals(outer_front, 1.0))
+    hole_front_bevel = add_loop(hole_front, lo, bevel_normals(hole_front, -1.0))
+    outer_front_face = add_loop(outer_front, lo, np.array([0.0, -1.0, 0.0]))
+    hole_front_face = add_loop(hole_front, lo, np.array([0.0, -1.0, 0.0]))
+
+    connect(outer_front_bevel, outer_side, np.array([0.0, -1.0, 0.0]))
+    connect(hole_front_bevel, hole_side, np.array([0.0, -1.0, 0.0]))
+    connect(outer_side, outer_back, np.array([0.0, 0.0, 1.0]))
+    connect(hole_side, hole_back, np.array([0.0, 0.0, -1.0]))
+    connect(outer_front_face, hole_front_face, np.array([0.0, -1.0, 0.0]))
+    connect(outer_back, hole_back, np.array([0.0, 1.0, 0.0]))
+    mesh.write(path)
+
+
 def write_lathe(path: Path, profile: list[tuple[float, float]], seg: int = 28) -> None:
     """Revolve an ordered (radius, z) contour; close at the axis or with a hollow wall loop."""
 
@@ -540,9 +633,17 @@ def tip_visual_profile(length_mm: float, top_diameter_mm: float) -> list[tuple[f
     are illustrative, not a manufacturer CAD or a measured PE bore.
     """
 
+    # Keep the measured outer contour, then return down a separate inner
+    # contour.  Connecting the two contours at both ends creates the thin
+    # annular outlet and collar rim while leaving the bore open.  The previous
+    # profile stopped at a near-axis point, which made a dark cap visible when
+    # the camera looked up through a transparent tip.
     outer = tip_profile(length_mm, top_diameter_mm)[1:-1]
-    inner = [(max(0.10 * MM, r - min(0.35 * MM, 0.45 * r)), z) for r, z in outer]
-    return outer + list(reversed(inner)) + [outer[0]]
+    wall = min(0.22 * MM, 0.18 * outer[0][0])
+    inner = []
+    for radius, height in reversed(outer):
+        inner.append((max(0.11 * MM, radius - wall), height))
+    return outer + inner + [outer[0]]
 
 
 def write_label(path: Path, width: float, height: float, thickness: float = 0.0004) -> None:
@@ -614,14 +715,29 @@ class AssetBook:
     def extrusion(self, name: str, outer, hole, axis: int, lo: float, hi: float) -> str:
         return self._mesh(f"ex_{name}", lambda p: write_extrusion(p, outer, hole, axis, lo, hi))
 
-    def tip_mesh(self, length_mm: float, top_diameter_mm: float, hollow: bool = False) -> str:
+    def beveled_frame(self, name: str, outer, hole, lo: float, hi: float, bevel: float,
+                      front_outer=None, front_hole=None) -> str:
+        key = f"bev_{name}"
+        return self._mesh(
+            key,
+            lambda p: write_beveled_frame(
+                p, outer, hole, 1, lo, hi, bevel, front_outer, front_hole
+            ),
+        )
+
+    def tip_mesh(self, length_mm: float, top_diameter_mm: float, hollow: bool = False,
+                 family: str = "official") -> str:
         """Tip whose mesh origin is its end; the top is ``length_mm`` above."""
 
         key = f"tip_{round(length_mm * 100)}_{round(top_diameter_mm * 100)}"
+        if family == "official_filter":
+            key += "_filter"
+        elif family == "pe":
+            key += "_pe"
         if hollow:
             key += "_open"
         profile = tip_visual_profile if hollow else tip_profile
-        return self._mesh(key, lambda p: write_lathe(p, profile(length_mm, top_diameter_mm), seg=40 if hollow else 28))
+        return self._mesh(key, lambda p: write_lathe(p, profile(length_mm, top_diameter_mm), seg=32 if hollow else 28))
 
     def label_mesh(self, size: tuple[float, float]) -> str:
         key = f"lbl_{round(size[0] * 1e4)}_{round(size[1] * 1e4)}"
@@ -832,6 +948,9 @@ def materials_xml() -> str:
     return """
     <texture name="sky" type="skybox" builtin="flat" rgb1="1 1 1" rgb2="1 1 1" width="512" height="512"/>
     <material name="labware_rack" rgba="0.095 0.112 0.125 1" specular="0.24" shininess="0.20"/>
+    <material name="labware_rack_yellow" rgba="0.84 0.58 0.10 1" specular="0.30" shininess="0.28"/>
+    <material name="labware_rack_cyan" rgba="0.06 0.49 0.62 1" specular="0.30" shininess="0.28"/>
+    <material name="labware_rack_magenta" rgba="0.58 0.16 0.55 1" specular="0.30" shininess="0.28"/>
     <material name="labware_rack_insert" rgba="0.16 0.185 0.20 1" specular="0.35" shininess="0.36"/>
     <material name="labware_tube" rgba="0.62 0.69 0.72 0.14" specular="0.6" shininess="0.66"/>
     <material name="labware_tube_rim" rgba="0.59 0.66 0.69 0.55" specular="0.45" shininess="0.42"/>
@@ -840,27 +959,34 @@ def materials_xml() -> str:
     <material name="labware_pe_rack_rim" rgba="0.78 0.81 0.81 1" specular="0.40" shininess="0.42"/>
     <material name="labware_pe_rack_insert" rgba="0.30 0.40 0.43 1" specular="0.30" shininess="0.30"/>
     <material name="labware_pe_tip" rgba="0.52 0.59 0.62 1" specular="0.12" shininess="0.18"/>
+    <material name="labware_official_tip" rgba="0.90 0.94 0.96 1" specular="0.24" shininess="0.30"/>
+    <material name="labware_official_filter_tip" rgba="0.84 0.89 0.94 1" specular="0.20" shininess="0.26"/>
     <material name="floor" rgba="0.87 0.88 0.895 1" reflectance="0.10" specular="0.1" shininess="0.2"/>
     <material name="piano_black" rgba="0.047 0.051 0.055 1" specular="0.5" shininess="0.8"/>
     <material name="satin_black" rgba="0.078 0.082 0.09 1" specular="0.25" shininess="0.3"/>
     <material name="matte_black" rgba="0.065 0.07 0.075 1" specular="0.12" shininess="0.12"/>
+    <material name="rubber_gasket" rgba="0.018 0.020 0.022 1" specular="0.06" shininess="0.08"/>
     <material name="recess" rgba="0.02 0.021 0.023 1" specular="0.05" shininess="0.05"/>
     <material name="graphite" rgba="0.17 0.18 0.195 1" specular="0.3" shininess="0.35"/>
     <material name="head_plate" rgba="0.24 0.25 0.27 1" specular="0.45" shininess="0.5"/>
     <material name="charcoal" rgba="0.12 0.125 0.135 1" specular="0.15" shininess="0.2"/>
     <material name="rubber" rgba="0.03 0.03 0.03 1" specular="0.02" shininess="0.05"/>
-    <material name="aluminum" rgba="0.76 0.78 0.80 1" specular="0.55" shininess="0.55"/>
-    <material name="aluminum_dark" rgba="0.52 0.54 0.57 1" specular="0.45" shininess="0.45"/>
-    <material name="rail_cover" rgba="0.76 0.78 0.80 1" specular="0.5" shininess="0.5" emission="0.35"/>
-    <material name="beam" rgba="0.88 0.89 0.90 1" specular="0.5" shininess="0.6"/>
+    <material name="aluminum" rgba="0.76 0.78 0.80 1" specular="0.55" shininess="0.55" metallic="0.72" roughness="0.30"/>
+    <material name="aluminum_dark" rgba="0.52 0.54 0.57 1" specular="0.45" shininess="0.45" metallic="0.78" roughness="0.37"/>
+    <material name="rail_cover" rgba="0.76 0.78 0.80 1" specular="0.5" shininess="0.5" emission="0.35" metallic="0.66" roughness="0.34"/>
+    <material name="beam" rgba="0.88 0.89 0.90 1" specular="0.5" shininess="0.6" metallic="0.74" roughness="0.25"/>
     <material name="white" rgba="0.93 0.94 0.95 1" specular="0.35" shininess="0.35"/>
-    <material name="chrome" rgba="0.86 0.88 0.90 1" specular="0.9" shininess="0.85" reflectance="0.2"/>
+    <material name="chrome" rgba="0.86 0.88 0.90 1" specular="0.9" shininess="0.85" reflectance="0.2" metallic="0.92" roughness="0.16"/>
+    <material name="brushed_steel" rgba="0.68 0.70 0.72 1" specular="0.8" shininess="0.49" reflectance="0.14" metallic="0.78" roughness="0.32"/>
     <material name="glass" rgba="0.70 0.80 0.88 0.10" specular="0.9" shininess="0.95"/>
     <material name="tint" rgba="0.68 0.72 0.75 0.08" specular="0.35" shininess="0.6"/>
     <material name="led_blue" rgba="0.06 0.40 1.0 1" emission="0.65" specular="0"/>
+    <material name="led_diffuser" rgba="0.92 0.97 1.0 1" emission="0.95" specular="0.05"/>
+    <material name="steel_dark" rgba="0.34 0.37 0.40 1" specular="0.70" shininess="0.68" reflectance="0.12" metallic="0.70" roughness="0.35"/>
+    <material name="fastener" rgba="0.66 0.69 0.72 1" specular="0.88" shininess="0.82" reflectance="0.18" metallic="0.88" roughness="0.18"/>
     <material name="led_white" rgba="1 1 1 1" emission="0.9"/>
-    <material name="accent_blue" rgba="0.12 0.45 0.90 1" specular="0.3" emission="0.15"/>
-    <material name="slot_plate" rgba="0.70 0.72 0.75 1" specular="0.55" shininess="0.5"/>
+    <material name="accent_blue" rgba="0.12 0.45 0.90 1" specular="0.3" emission="0.15" metallic="0.16" roughness="0.40"/>
+    <material name="slot_plate" rgba="0.70 0.72 0.75 1" specular="0.55" shininess="0.5" metallic="0.64" roughness="0.34"/>
     <material name="tip_marker" rgba="0.95 0.22 0.15 1" emission="0.3"/>
     <material name="lens" rgba="0.02 0.03 0.05 1" specular="0.9" shininess="0.9"/>
     """
@@ -891,7 +1017,24 @@ def chassis_xml(book: AssetBook, layout: Layout, deck) -> str:
 
     front = rrect(L.x0, L.x1, floor_z, L.z1, CORNER_BOTTOM_R, CORNER_TOP_R)
     window = rrect(post_l, post_r, SILL, TOP_FRAME, 0.012, 0.012)
-    g.append(mesh_geom("front_frame", book.extrusion("front_frame", front, window, 1, f0, f1), "piano_black", 1))
+    frame_bevel = 0.003
+    front_face = rrect(
+        L.x0 + frame_bevel, L.x1 - frame_bevel,
+        floor_z + frame_bevel, L.z1 - frame_bevel,
+        CORNER_BOTTOM_R - frame_bevel, CORNER_TOP_R - frame_bevel,
+    )
+    window_face = rrect(
+        post_l - frame_bevel, post_r + frame_bevel,
+        SILL - frame_bevel, TOP_FRAME + frame_bevel,
+        0.012 + frame_bevel, 0.012 + frame_bevel,
+    )
+    g.append(
+        mesh_geom(
+            "front_frame",
+            book.beveled_frame("front_frame", front, window, f0, f1, frame_bevel, front_face, window_face),
+            "piano_black", 1,
+        )
+    )
 
     # Silver frame: top arch and base run the full depth; side walls carry the windows.
     top = [(sx0, TOP_FRAME), (L.ix0, TOP_FRAME), (L.ix0, L.iz1), (L.ix1, L.iz1), (L.ix1, TOP_FRAME), (sx1, TOP_FRAME)]
@@ -911,10 +1054,28 @@ def chassis_xml(book: AssetBook, layout: Layout, deck) -> str:
     g.append(mesh_geom("back_panel", book.extrusion("back_panel", back, None, 1, ys1, L.y1), "aluminum", 1))
 
     led_half = 0.22
-    g.append(rbox(book, "led_bar", (cx - led_half, f0 - 0.0012, 0.620), (cx + led_half, f0 + 0.002, 0.6265), "led_blue", 0.0025, 1))
+    # The physical front fascia uses a broad white diffuser and a small blue
+    # status point. Both are visual-only and stay outside the shell outline.
+    g.append(rbox(book, "led_bar", (cx - led_half, f0 - 0.0012, 0.620), (cx + led_half, f0 + 0.002, 0.6265), "led_diffuser", 0.0025, 1))
+    g.append(cyl("visual_led_status_point", (cx + led_half - 0.018, f0 - 0.002, 0.623),
+                 (cx + led_half - 0.012, f0 - 0.002, 0.623), 0.0035, "led_blue", 1))
     g.append(label(book, "logo", (cx - led_half + 0.072, f0 - 0.0004, 0.6475), (0.144, 0.0216), "logo", 1))
     g.append(rbox(book, "door_handle", (cx - 0.22, f0 - 0.0015, -0.098), (cx + 0.22, f0 + 0.001, -0.077), "recess", 0.004, 1))
     g.append(rbox(book, "door_handle_lip", (cx - 0.214, f0 - 0.0019, -0.0790), (cx + 0.214, f0 - 0.0010, -0.0776), "graphite", 0.0003, 1))
+
+    # A thin rubber gasket around the door pane gives the glass a physical
+    # seating line when the camera is close to the front of the instrument.
+    gasket_y = f0 + 0.004
+    g.extend((
+        rbox(book, "visual_door_gasket_left", (post_l - 0.014, gasket_y, SILL - 0.016),
+             (post_l - 0.007, gasket_y + 0.003, TOP_FRAME + 0.016), "rubber_gasket", 0.002, 1),
+        rbox(book, "visual_door_gasket_right", (post_r + 0.007, gasket_y, SILL - 0.016),
+             (post_r + 0.014, gasket_y + 0.003, TOP_FRAME + 0.016), "rubber_gasket", 0.002, 1),
+        rbox(book, "visual_door_gasket_bottom", (post_l - 0.014, gasket_y, SILL - 0.016),
+             (post_r + 0.014, gasket_y + 0.003, SILL - 0.007), "rubber_gasket", 0.002, 1),
+        rbox(book, "visual_door_gasket_top", (post_l - 0.014, gasket_y, TOP_FRAME + 0.007),
+             (post_r + 0.014, gasket_y + 0.003, TOP_FRAME + 0.016), "rubber_gasket", 0.002, 1),
+    ))
 
     screen_x = L.x1 - 0.12
     g.append(rbox(book, "touch_bezel", (screen_x - 0.095, L.y0 + 0.0008, SCREEN_Z - 0.062), (screen_x + 0.095, f0 + 0.002, SCREEN_Z + 0.062), "aluminum", 0.008, 1))
@@ -928,6 +1089,13 @@ def chassis_xml(book: AssetBook, layout: Layout, deck) -> str:
             a, b = (x_face - out * 0.001, y, -0.096), (x_face + out * (s - 0.0002), y, -0.096)
             g.append(cyl(f"handle_ring_{name}_{k}", a, (x_face + out * (s - 0.0006), y, -0.096), 0.0145, "graphite", 1))
             g.append(cyl(f"handle_cap_{name}_{k}", a, b, 0.0115, "chrome", 1))
+        gasket_x0, gasket_x1 = sorted((x_face - out * 0.007, x_face + out * 0.001))
+        g.extend((
+            rbox(book, f"visual_side_{name}_gasket_front", (gasket_x0, win_y[0] - 0.005, win_z[0] - 0.005),
+                 (gasket_x1, win_y[0] + 0.002, win_z[1] + 0.005), "rubber_gasket", 0.0015, 1),
+            rbox(book, f"visual_side_{name}_gasket_back", (gasket_x0, win_y[1] - 0.002, win_z[0] - 0.005),
+                 (gasket_x1, win_y[1] + 0.005, win_z[1] + 0.005), "rubber_gasket", 0.0015, 1),
+        ))
     usb_x = (sx1 - 0.001, L.x1 - 0.0002)
     g.append(rbox(book, "usb_strip", (usb_x[0], ys1 - 0.023, 0.07), (usb_x[1], ys1 - 0.007, 0.19), "recess", 0.003, 1))
     for k in range(3):
@@ -982,6 +1150,8 @@ def chassis_xml(book: AssetBook, layout: Layout, deck) -> str:
     ]
     for name, xa, xb in (("left", post_l + 0.008, post_l + 0.042), ("right", post_r - 0.042, post_r - 0.008)):
         door.append(rbox(book, f"door_hinge_{name}", (xa, f1, TOP_FRAME - 0.03), (xb, f1 + 0.016, TOP_FRAME - 0.004), "matte_black", 0.003, 1))
+        door.append(cyl(f"visual_door_hinge_pin_{name}", (xa + 0.004, f1 + 0.018, TOP_FRAME - 0.022),
+                        (xb - 0.004, f1 + 0.018, TOP_FRAME - 0.022), 0.0032, "fastener", 1))
 
     windows = []
     for name, x in (("left", L.x0 + 0.014), ("right", L.x1 - 0.014)):
@@ -1023,6 +1193,22 @@ def bridge_geoms(book: AssetBook, layout: Layout) -> str:
                 "matte_black", 0.005, 0,
             )
         )
+        g.append(rbox(book, f"visual_truck_{side}_cap", (x - TRUCK_W / 2 + 0.003, BEAM_DY[0] - 0.002, z + h - 0.004),
+                      (x + TRUCK_W / 2 - 0.003, BEAM_DY[0] + 0.002, z + h + 0.003), "steel_dark", 0.0015, 1))
+
+    # The right rail carries a compact cable chain in the real instrument.
+    # Short links give the viewer a depth cue without adding a physics body.
+    chain_x = L.rail_x[1] + 0.004
+    chain_z = z + h - 0.010
+    for index in range(8):
+        # bridge_geoms is parented to the moving Y bridge. Keep the links in
+        # that local frame so their world position follows the gantry and
+        # remains inside the enclosure at every recorded pose.
+        y0 = BEAM_DY[0] - 0.004 + index * 0.002
+        g.append(rbox(book, f"visual_cable_chain_link_{index}", (chain_x - 0.006, y0, chain_z - 0.010),
+                      (chain_x + 0.006, y0 + 0.030, chain_z + 0.010), "matte_black", 0.0025, 1))
+        g.append(cyl(f"visual_cable_chain_pin_{index}", (chain_x - 0.007, y0 + 0.015, chain_z),
+                     (chain_x + 0.007, y0 + 0.015, chain_z), 0.0017, "fastener", 1))
     return "\n        ".join(g)
 
 
@@ -1038,12 +1224,22 @@ def carriage_geoms(book: AssetBook, tools: tuple[str, ...] = ()) -> str:
     x0, x1 = BLOCK_DX
     g = [
         rbox(book, "z_rail_plate", (x0, MOUNT_Y, Z_PLATE_BOTTOM), (x1, BLOCK_DY[0], HEAD_TOP), "head_plate", 0.004, 0),
+        rbox(book, "visual_head_front_panel", (x0 + 0.022, MOUNT_Y + 0.001, Z_PLATE_BOTTOM + 0.026),
+             (x1 - 0.022, MOUNT_Y + 0.004, HEAD_TOP - 0.026), "recess", 0.003, 1),
+        rbox(book, "visual_head_front_trim_left", (x0 + 0.012, MOUNT_Y + 0.001, Z_PLATE_BOTTOM + 0.018),
+             (x0 + 0.018, MOUNT_Y + 0.005, HEAD_TOP - 0.018), "aluminum_dark", 0.0015, 1),
+        rbox(book, "visual_head_front_trim_right", (x1 - 0.018, MOUNT_Y + 0.001, Z_PLATE_BOTTOM + 0.018),
+             (x1 - 0.012, MOUNT_Y + 0.005, HEAD_TOP - 0.018), "aluminum_dark", 0.0015, 1),
         rbox(book, "carriage_block", (x0 + 0.004, BLOCK_DY[0] - 0.001, z - hb), (x1 - 0.004, BLOCK_DY[1], z + hb), "graphite", 0.008, 0),
         rbox(book, "carriage_column", (x0 + 0.012, BLOCK_DY[0] - 0.001, z + hb - 0.01), (x1 - 0.012, BLOCK_DY[0] + 0.036, HEAD_TOP - 0.004), "graphite", 0.006, 0),
         rbox(book, "carriage_foot", (x0 + 0.003, MOUNT_Y + 0.001, Z_PLATE_BOTTOM - 0.006), (x1 - 0.003, BLOCK_DY[0] + 0.012, Z_PLATE_BOTTOM + 0.002), "graphite", 0.002, 0),
     ]
     for side, x in (("left", x0 + 0.0055), ("right", x1 - 0.0035)):
         g.append(rbox(book, f"z_rail_{side}", (x - 0.0025, MOUNT_Y - 0.004, Z_PLATE_BOTTOM + 0.01), (x + 0.0025, MOUNT_Y, HEAD_TOP - 0.01), "chrome", 0.0012, 0))
+    for index, x in enumerate((x0 + 0.032, x1 - 0.032)):
+        for row, z_pos in enumerate((Z_PLATE_BOTTOM + 0.040, HEAD_TOP - 0.040)):
+            g.append(cyl(f"visual_head_fastener_{index}_{row}", (x, MOUNT_Y + 0.001, z_pos),
+                         (x, MOUNT_Y + 0.006, z_pos), 0.0022, "fastener", 1))
     # Seams between the mounted bays, in x order: left mount, right mount, gripper.
     centers = []
     if "pipette_8" in tools or "pipette_1000_left" in tools:
@@ -1090,6 +1286,7 @@ class TipSpec:
     reach_mm: float
     length_mm: float
     variants: tuple["TipSpec", ...] = ()
+    family: str = "official"
 
 
 TIP_RGBA = "0.95 0.96 0.97 0"
@@ -1101,8 +1298,12 @@ def _mounted_tip(prefix: str, x: float, y: float, tip: TipSpec) -> list[str]:
     """Hidden tip, the liquid inside it, and the end site, for one nozzle at (x, y, 0)."""
 
     end = -tip.reach_mm * MM
-    appearance = ('material="labware_pe_tip" rgba="0.52 0.59 0.62 0"'
-                  if tip.mesh.endswith("_open") else f'rgba="{TIP_RGBA}"')
+    if tip.family == "pe" or tip.mesh.endswith("_open"):
+        appearance = 'material="labware_pe_tip" rgba="0.52 0.59 0.62 0"'
+    elif tip.family == "official_filter":
+        appearance = 'material="labware_official_filter_tip" rgba="0.84 0.89 0.94 0"'
+    else:
+        appearance = f'rgba="{TIP_RGBA}"'
     geoms = [
         f'<geom name="{prefix}" type="mesh" mesh="{tip.mesh}" pos="{_v(x, y, end)}" {appearance} group="0"/>',
         f'<geom name="{prefix}_liquid" type="cylinder" pos="{_v(x, y, end + 0.002)}" size="{_v(TIP_LIQUID_R, 0.0005)}" rgba="{TIP_LIQUID_RGBA}" group="0"/>',
@@ -1236,6 +1437,7 @@ def gripper_body(book: AssetBook, z_range: str, jaw_f_range: str, jaw_b_range: s
     ]
     for k, z in enumerate((z_notch - 0.034, base_hi + 0.014)):
         g.append(cyl(f"gripper_screw_{k}", (side - 0.001, yn - 0.007, z), (side + 0.0008, yn - 0.007, z), 0.0022, "chrome", 0))
+        g.append(cyl(f"visual_gripper_screw_left_{k}", (-side - 0.0008, yn - 0.007, z), (-side + 0.001, yn - 0.007, z), 0.0022, "chrome", 1))
     jaws = []
     y0 = JAW_FORWARD
     for name, sign, jaw_range in (("front", -1, jaw_f_range), ("back", 1, jaw_b_range)):
