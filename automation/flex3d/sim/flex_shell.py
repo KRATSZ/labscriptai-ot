@@ -569,10 +569,9 @@ def write_beveled_frame(
     mesh.write(path)
 
 
-def write_lathe(path: Path, profile: list[tuple[float, float]], seg: int = 28) -> None:
-    """Revolve an ordered (radius, z) contour; close at the axis or with a hollow wall loop."""
+def _append_lathe(mesh: _MeshBuilder, profile: list[tuple[float, float]], seg: int = 28) -> None:
+    """Append one revolved contour to an existing OBJ mesh builder."""
 
-    mesh = _MeshBuilder()
     rings: list[list[int]] = []
     for k, (r, z) in enumerate(profile):
         prev = profile[max(k - 1, 0)]
@@ -603,6 +602,33 @@ def write_lathe(path: Path, profile: list[tuple[float, float]], seg: int = 28) -
             i00, i01, i10, i11 = rings[k][j], rings[k][j2], rings[k + 1][j], rings[k + 1][j2]
             mesh.tri(i00, i01, i11, facing)
             mesh.tri(i00, i11, i10, facing)
+
+
+def write_lathe(path: Path, profile: list[tuple[float, float]], seg: int = 28) -> None:
+    """Revolve an ordered (radius, z) contour; close at the axis or with a hollow wall loop."""
+
+    mesh = _MeshBuilder()
+    _append_lathe(mesh, profile, seg)
+    mesh.write(path)
+
+
+def write_filter_tip(path: Path, length_mm: float, top_diameter_mm: float, seg: int = 32) -> None:
+    """Write one official filter-tip OBJ: open shell plus an internal filter plug.
+
+    The plug is deliberately part of the same mesh as the shell, so the rack
+    and mounted-tip state machines still toggle one dynamic geom. Its outline
+    is schematic because the SDK definition contains no filter-CAD geometry;
+    the outer dimensions remain exactly the SDK tip length/diameter.
+    """
+
+    mesh = _MeshBuilder()
+    _append_lathe(mesh, tip_visual_profile(length_mm, top_diameter_mm), seg)
+    L = length_mm * MM
+    # A short porous-looking disc just below the collar remains visible through
+    # the translucent wall without changing the nozzle opening or tip length.
+    radius = max(0.20 * MM, (top_diameter_mm / 2 - 0.28) * MM)
+    z0, z1 = 0.84 * L, 0.89 * L
+    _append_lathe(mesh, [(0.0, z0), (radius, z0), (radius, z1), (0.0, z1)], seg)
     mesh.write(path)
 
 
@@ -734,7 +760,14 @@ class AssetBook:
             key += "_filter"
         elif family == "pe":
             key += "_pe"
-        if hollow:
+        elif family == "generic":
+            key += "_generic"
+        if hollow or family == "official_filter":
+            if family == "official_filter":
+                return self._mesh(
+                    key,
+                    lambda p: write_filter_tip(p, length_mm, top_diameter_mm, seg=32),
+                )
             key += "_open"
         profile = tip_visual_profile if hollow else tip_profile
         return self._mesh(key, lambda p: write_lathe(p, profile(length_mm, top_diameter_mm), seg=32 if hollow else 28))
@@ -948,7 +981,10 @@ def materials_xml() -> str:
     return """
     <texture name="sky" type="skybox" builtin="flat" rgb1="1 1 1" rgb2="1 1 1" width="512" height="512"/>
     <material name="labware_rack" rgba="0.095 0.112 0.125 1" specular="0.24" shininess="0.20"/>
+    <material name="labware_generic_rack" rgba="0.42 0.45 0.47 1" specular="0.24" shininess="0.24"/>
+    <material name="labware_rack_green" rgba="0.18 0.55 0.20 1" specular="0.30" shininess="0.28"/>
     <material name="labware_rack_yellow" rgba="0.84 0.58 0.10 1" specular="0.30" shininess="0.28"/>
+    <material name="labware_rack_blue" rgba="0.04 0.28 0.76 1" specular="0.30" shininess="0.28"/>
     <material name="labware_rack_cyan" rgba="0.06 0.49 0.62 1" specular="0.30" shininess="0.28"/>
     <material name="labware_rack_magenta" rgba="0.58 0.16 0.55 1" specular="0.30" shininess="0.28"/>
     <material name="labware_rack_insert" rgba="0.16 0.185 0.20 1" specular="0.35" shininess="0.36"/>
@@ -958,9 +994,12 @@ def materials_xml() -> str:
     <material name="labware_pe_rack_body" rgba="0.62 0.67 0.68 1" specular="0.34" shininess="0.38"/>
     <material name="labware_pe_rack_rim" rgba="0.78 0.81 0.81 1" specular="0.40" shininess="0.42"/>
     <material name="labware_pe_rack_insert" rgba="0.30 0.40 0.43 1" specular="0.30" shininess="0.30"/>
+    <material name="plate_moulding" rgba="0.86 0.90 0.91 0.60" specular="0.55" shininess="0.68"/>
+    <material name="plate_clear_pp" rgba="0.84 0.92 0.94 0.33" specular="0.70" shininess="0.78"/>
     <material name="labware_pe_tip" rgba="0.52 0.59 0.62 1" specular="0.12" shininess="0.18"/>
     <material name="labware_official_tip" rgba="0.90 0.94 0.96 1" specular="0.24" shininess="0.30"/>
     <material name="labware_official_filter_tip" rgba="0.84 0.89 0.94 1" specular="0.20" shininess="0.26"/>
+    <material name="labware_generic_tip" rgba="0.68 0.71 0.73 1" specular="0.18" shininess="0.24"/>
     <material name="floor" rgba="0.87 0.88 0.895 1" reflectance="0.10" specular="0.1" shininess="0.2"/>
     <material name="piano_black" rgba="0.047 0.051 0.055 1" specular="0.5" shininess="0.8"/>
     <material name="satin_black" rgba="0.078 0.082 0.09 1" specular="0.25" shininess="0.3"/>
@@ -1298,12 +1337,14 @@ def _mounted_tip(prefix: str, x: float, y: float, tip: TipSpec) -> list[str]:
     """Hidden tip, the liquid inside it, and the end site, for one nozzle at (x, y, 0)."""
 
     end = -tip.reach_mm * MM
-    if tip.family == "pe" or tip.mesh.endswith("_open"):
+    if tip.family == "pe":
         appearance = 'material="labware_pe_tip" rgba="0.52 0.59 0.62 0"'
     elif tip.family == "official_filter":
         appearance = 'material="labware_official_filter_tip" rgba="0.84 0.89 0.94 0"'
+    elif tip.family == "generic":
+        appearance = 'material="labware_generic_tip" rgba="0.68 0.71 0.73 0"'
     else:
-        appearance = f'rgba="{TIP_RGBA}"'
+        appearance = 'material="labware_official_tip" rgba="0.90 0.94 0.96 0"'
     geoms = [
         f'<geom name="{prefix}" type="mesh" mesh="{tip.mesh}" pos="{_v(x, y, end)}" {appearance} group="0"/>',
         f'<geom name="{prefix}_liquid" type="cylinder" pos="{_v(x, y, end + 0.002)}" size="{_v(TIP_LIQUID_R, 0.0005)}" rgba="{TIP_LIQUID_RGBA}" group="0"/>',

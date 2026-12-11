@@ -57,6 +57,7 @@ from sim.flex_scene import (
     labware_from_definition,
     load_module,
     robot_m,
+    tip_family_for_load_name,
 )
 
 PIPETTE_TOOLS = {
@@ -385,7 +386,12 @@ def load_analysis(path: Path, deck: Deck) -> ProtocolRun:
         elif kind == "pickUpTip":
             pip = pipettes[params["pipetteId"]]
             rack = labware[params["labwareId"]].labware
-            dims = TipDims(float(result["tipLength"]), rack.tip_length, float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius))
+            dims = TipDims(
+                float(result["tipLength"]),
+                rack.tip_length,
+                float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius),
+                tip_family_for_load_name(rack.load_name),
+            )
             if pip.tip is None:
                 pip.tip = dims
             if dims not in pip.tip_types:
@@ -907,8 +913,12 @@ class Planner:
     def _pick_up(self, index: int, params, result) -> None:
         tool, _ = self._arrive_at_well(index, params, result, with_tip=False)
         rack = self.run.labware[params["labwareId"]].labware
-        tip = TipDims(float(result["tipLength"]), rack.tip_length,
-                      float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius))
+        tip = TipDims(
+            float(result["tipLength"]),
+            rack.tip_length,
+            float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius),
+            tip_family_for_load_name(rack.load_name),
+        )
         overlap = tip.length_mm - tip.reach_mm
         site = self._site_mm(self.q, tool)
         state = self.state.copy()

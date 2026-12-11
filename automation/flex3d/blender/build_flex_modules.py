@@ -40,18 +40,25 @@ COLORS = {
     'black': (.025, .031, .037, 1), 'rubber': (.012, .016, .019, 1),
     'well': (.105, .13, .15, 1), 'steel': (.67, .70, .73, 1),
     'white': (.83, .87, .89, 1), 'blue': (.06, .38, .72, 1),
-    'cyan': (.16, .69, .84, 1), 'heated_pad': (.36, .12, .065, 1),
+    'cyan': (.16, .69, .84, 1), 'heated_pad': (.774, .483, .447, 1),
+    'hinge_cover': (.68, .70, .72, 1), 'thermal_coating': (.072, .077, .083, 1),
     'amber': (.92, .48, .05, 1),
 }
+METAL_FINISHES = {"aluminium": "aluminum", "steel": "brushed_steel", "edge": "steel_dark", "hinge_cover": "brushed_steel"}
 MATERIALS = {}
 for name, rgba in COLORS.items():
     mat = bpy.data.materials.new(name)
     mat.diffuse_color = rgba
     mat.use_nodes = True
     node = mat.node_tree.nodes.get('Principled BSDF')
-    node.inputs['Base Color'].default_value = rgba
-    node.inputs['Roughness'].default_value = .3 if name in ('steel', 'aluminium') else .55
-    node.inputs['Metallic'].default_value = .7 if name in ('steel', 'aluminium', 'edge') else .05
+    if name == 'heated_pad':
+        linear = tuple(channel / 12.92 if channel <= .04045
+                       else ((channel + .055) / 1.055) ** 2.4 for channel in rgba[:3])
+        node.inputs['Base Color'].default_value = (*linear, rgba[3])
+    else:
+        node.inputs['Base Color'].default_value = rgba
+    node.inputs['Roughness'].default_value = .3 if name in ('steel', 'aluminium', 'hinge_cover') else .55
+    node.inputs['Metallic'].default_value = .7 if name in ('steel', 'aluminium', 'edge', 'hinge_cover') else .05
     if name in ('black', 'rubber', 'well'):
         node.inputs['Specular IOR Level'].default_value = .12
     if name in ('cyan', 'blue'):
@@ -234,13 +241,26 @@ def build_tc():
     lid=group('lid',(86,208,117),{'type':'hinge','axis':[1,0,0],'closed':0,'open':-105,'unit':'degree'})
     box('lid_shell',(0,-100,25.7),(164,196,51.4),'aluminium',5)
     box('lid_top',(0,-100,51),(155,188,4),'black',4)
-    box('lid_inner_gasket',(0,-96,-1),(141,101,4),'rubber',3)
-    box('heated_pressure_pad',(0,-96,-4),(124,81,3),'heated_pad',2)
+    box('lid_inner_liner',(0,-100,-.45),(154,187,1.3),'black',2)
+    # Match the inset on the front reference without moving the hinge or
+    # the silver cover below it, both of which line up with the recording.
+    pad_y = -125
+    box('lid_inner_gasket',(0,pad_y,-1),(141,101,4),'rubber',3)
+    box('heated_pad_frame',(0,pad_y,-3.55),(128,85,2),'steel',2)
+    box('heated_pressure_pad',(0,pad_y,-4),(124,81,3),'heated_pad',2)
+    for x in (-62, 62):
+        cylinder('heated_pad_fastener',(x,pad_y,-5.65),2.5,1.2,'steel')
+    # The open-lid photos show a silver panel projecting below the heated pad.
+    # Its attachment is inferred from the recess in the lid behind the panel.
+    box('hinge_cover_face',(0,-28,-14.5),(107,28,1.8),'hinge_cover',1)
+    box('hinge_cover_return',(0,-41,-7.3),(105,2,14.6),'black',.8)
+    for x in (-52.75,52.75):
+        box('hinge_cover_end',(x,-28,-7.2),(1.5,27,14.4),'hinge_cover',.6)
     for x in (-59,59): box('lid_latch_tab',(x,-194,-6),(13,9,13),'black',1)
     for x in (-75,75):
         box('lid_edge_rail',(x,-100,30),(3,181,24),'steel',1)
     text('lid_brand','opentrons',(0,-100,53.2),9,'white')
-    warning = text('lid_warning','HOT SURFACE',(0,-96,-5.55),4,'white')
+    warning = text('lid_warning','HOT SURFACE',(0,pad_y,-5.55),4,'white')
     # Text on underside faces down in the closed pose.
     warning.rotation_euler[0] = math.pi
 
@@ -256,16 +276,20 @@ def build_hs():
     text('model_label','HEATER-SHAKER',(78,-.3,46),4,'white',True)
     box('isolation_gap',(81.875,45.925,59.8),(132,88,2.5),'rubber',1)
     group('platform',(81.875,45.925,62))
-    box('moving_top',(0,0,2),(128,86,4),'black',2)
-    box('thermal_surface',(0,0,5.45),(119,77,3.65),'aluminium',1)
-    screws([(-56,-34),(56,-34),(-56,34),(56,34)],7.5)
-    for name, y, sign in [('latch_front',-39,-1),('latch_back',39,1)]:
-        group(name,(81.875,45.925+y,69),{'type':'slide','axis':[0,sign,0],'closed':0,'open':7,'unit':'mm'})
-        box('clamp_rail',(0,0,6),(128,8,12),'black',1)
-        box('clamp_inner_lip',(0,-sign*3.8,9),(112,2.2,6),'rubber',.4)
-        for x in (-49,49):
-            box('latch_arm',(x,sign*1.6,.5),(7,4,15),'steel',.8)
-            cylinder('latch_pivot',(x,sign*4,0),2.4,3,'edge','Y')
+    box('moving_top',(0,0,2),(134,90,4),'black',2)
+    box('thermal_surface',(0,0,5.1375),(123,80,2.275),'thermal_coating',1)
+    cylinder('adapter_screw_socket',(0,0,6.32),2.25,.1,'rubber')
+    for x in (-39,39):
+        for y in (-41,41):
+            cylinder('adapter_locating_tab',(x,y,5.8),3.8,1.8,'black')
+    # Keep the asset group IDs used by playback. The rails span the short ends.
+    for name, sign in [('latch_front',-1),('latch_back',1)]:
+        group(name,(81.875+sign*68,45.925,69),{'type':'slide','axis':[sign,0,0],'closed':0,'open':7,'unit':'mm'})
+        box('clamp_rail',(0,0,7),(8,86,9),'black',1)
+        box('clamp_inner_lip',(-sign*3.8,0,6),(2.2,72,4),'rubber',.4)
+        box('latch_support',(sign*.8,0,0),(3.5,47,13),'steel',.8)
+        for y in (-33,33):
+            cylinder('latch_fastener',(sign*3.8,y,7),1.65,.75,'steel','X')
     group('base_detail',(0,0,0))
     for x in (6,150):screws([(x,8),(x,84)],58.8)
 
@@ -379,9 +403,12 @@ def export_asset(model, asset):
                 for t in triangles:
                     a,b,c=[Vector(vertices[i]) for i in t];n=(b-a).cross(c-a).normalized()
                     f.write(struct.pack('<12fH',*n,*a,*b,*c,0))
-            parts.append({'name':ident,'group':name,'file':f'{model}/parts/{ident}.obj',
-                          'stl':f'{model}/parts/{ident}.stl','rgba':list(COLORS[material]),
-                          'vertices':len(vertices),'triangles':len(triangles)})
+            part = {'name':ident,'group':name,'file':f'{model}/parts/{ident}.obj',
+                    'stl':f'{model}/parts/{ident}.stl','rgba':list(COLORS[material]),
+                    'vertices':len(vertices),'triangles':len(triangles)}
+            if material in METAL_FINISHES:
+                part['material'] = METAL_FINISHES[material]
+            parts.append(part)
             if not node.get('optional'):
                 envelope.extend([Vector(v)+node.location for v in vertices])
     result={k:v for k,v in asset.items() if k not in ('root','groups')}

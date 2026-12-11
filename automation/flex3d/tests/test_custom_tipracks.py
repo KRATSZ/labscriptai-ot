@@ -16,7 +16,7 @@ from opentrons_shared_data.labware import load_definition
 
 from sim import flex_shell
 from sim.flex_protocol import load_analysis, plan, scene_spec
-from sim.flex_scene import load_deck, load_model, write_model
+from sim.flex_scene import TipDims, load_deck, load_model, tip_family_for_load_name, write_model
 from sim.play_protocol import Scene, check_clearance, check_targets
 from sim.view_scene import write_view
 from test_rack_insert import covered, read_obj, top_faces_at
@@ -192,10 +192,38 @@ class CustomTipRacks(unittest.TestCase):
         with patch.object(flex_shell, "tip_visual_profile", side_effect=AssertionError("visual used for liquid")):
             Scene._tip_volume_table(pip.tip)
 
-    def test_standard_racks_keep_their_original_meshes_and_visuals_export(self):
+    def test_filter_mesh_contains_a_single_shell_and_internal_filter_plug(self):
+        length, diameter = 58.35, 5.59
+        with tempfile.TemporaryDirectory() as tmp:
+            book = flex_shell.AssetBook(Path(tmp))
+            name = book.tip_mesh(length, diameter, family="official_filter")
+            verts, _, _ = read_obj(Path(tmp) / f"{name}.obj")
+        self.assertEqual(name, "tip_5835_559_filter")
+        self.assertAlmostEqual(verts[:, 2].min(), 0.0)
+        self.assertAlmostEqual(verts[:, 2].max(), length / 1000)
+        z0 = 0.84 * length / 1000
+        z1 = 0.89 * length / 1000
+        for z in (z0, z1):
+            near = verts[np.abs(verts[:, 2] - z) < 1e-6]
+            self.assertGreater(len(near), 16)
+            radius = np.hypot(near[:, 0], near[:, 1])
+            self.assertGreater(np.count_nonzero((radius > 0.0022) & (radius < 0.0028)), 16)
+
+    def test_tip_family_uses_rack_identity_not_shared_dimensions(self):
+        self.assertEqual(tip_family_for_load_name("pe_50a_1_ts_96_tiprack_50ul"), "pe")
+        self.assertEqual(tip_family_for_load_name("opentrons_flex_96_tiprack_50ul"), "official")
+        self.assertEqual(tip_family_for_load_name("opentrons_flex_96_filtertiprack_50ul"), "official_filter")
+        self.assertEqual(tip_family_for_load_name("vendor_filter_50ul"), "generic")
+        self.assertEqual(tip_family_for_load_name("opentrons_flex_96_tiprack_50ul_v2"), "generic")
+        official = TipDims(47.4, 57.9, 5.58, "official")
+        pe = TipDims(47.4, 57.9, 5.58, "pe")
+        self.assertNotEqual(official, pe)
+
+    def test_standard_racks_export_open_official_tips_and_a_shared_visual_shell(self):
         _, _, path = self.cases["standard"]
-        self.assertFalse(list(path.parent.rglob("tip_*_open.obj")))
-        self.assertNotIn("visual_lw1_", path.read_text())
+        self.assertTrue(list(path.parent.rglob("tip_*_open.obj")))
+        self.assertFalse(list(path.parent.rglob("tip_*_pe_open.obj")))
+        self.assertFalse(list(path.parent.rglob("tip_*_filter.obj")))
         planned, scene, path = self.cases["50"]
         view = json.loads(write_view(planned, scene, path.parent).read_text())
         tips = [g for g in view["geoms"] if g["gid"] in scene.rack["lw1"].values()]
@@ -203,6 +231,8 @@ class CustomTipRacks(unittest.TestCase):
         self.assertTrue(all("roughness" in g for g in tips))
         self.assertFalse(any(g["gid"] == mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, "body_lw1")
                              for g in view["geoms"]))
+        self.assertTrue(any(g["name"] == "visual_lw1_insert" for g in view["geoms"]))
+        self.assertTrue(any(g["name"] == "visual_lw1_rim" for g in view["geoms"]))
 
     def test_hidden_body_still_rejects_an_off_hole_move(self):
         source = protocol_source(self.definitions, 50)

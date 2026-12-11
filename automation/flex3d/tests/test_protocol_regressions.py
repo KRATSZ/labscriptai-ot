@@ -61,6 +61,7 @@ def run(p):
                 planned, scene = self.scene(run, self.folder / f'trash-{slot}-model')
                 names = [scene.model.geom(i).name for i in range(scene.model.ngeom)]
                 self.assertEqual(sum(name.startswith('trash_') for name in names), 5)
+                self.assertEqual(sum(name.startswith('visual_trash_') for name in names), 2)
                 self.assertFalse(any(name.startswith('waste_chute_') for name in names))
                 check_targets(planned, scene)
                 check_clearance(planned, scene)

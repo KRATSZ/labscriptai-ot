@@ -28,6 +28,8 @@ Then enable the plugin in your client. **Start here:** [docs/GETTING_STARTED.md]
 
 ## Flex 3D preview (optional)
 
+[Flex model comparison, geometry sources and browser measurements](https://github.com/KRATSZ/labscriptai-ot/blob/main/docs/flex-model.md)
+
 MuJoCo-based 3D checks and an interactive browser viewer for **OT-2 and Flex protocols**. The existing `flex3d_*` tool names are retained for compatibility; analysis selects the correct model. The installer supplies separate analyzers: Opentrons 9.x for Flex and the accepted Opentrons 8.8.2 baseline for OT-2, so installing OT-2 support does not downgrade Flex. Set `OPENTRONS_OT2_PYTHON` only to override the OT-2 analyzer. Unknown or conflicting robot types are rejected.
 
 OT-2 reuses the existing refined single/eight-channel models, numbered deck, tip/liquid tracking, Magnetic V1/V2, Temperature V1/V2 and Thermocycler V1. Unsupported modules/actions and partial nozzle layouts remain explicit errors. Module/motion timing is illustrative; explicit waits/holds are retained. Geometry checks use sampled envelopes, not continuous collision certification or hardware calibration. See [asset provenance and scope](automation/flex3d/cad/ot2/ORIGIN.md).

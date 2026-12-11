@@ -611,6 +611,11 @@ class TipDims:
     reach_mm: float
     length_mm: float
     top_diameter_mm: float
+    # Geometry dimensions are not enough to identify a tip: Flex's official
+    # filtered and unfiltered racks, and the PE custom racks, intentionally
+    # share several dimensions.  Keep the source family in the analysis state
+    # so a PE hollow mesh can never accidentally be reused for an official tip.
+    family: str = "official"
 
 
 @dataclass
@@ -661,7 +666,13 @@ def _well_geom(key: str, name: str, well: Well, rgba: str) -> str:
     return _cylinder(f"{key}_{name}", center, well.radius * MM, well.depth * MM, rgba)
 
 
-def _tiprack_geoms(key: str, labware: Labware, tip_mesh: str) -> list[str]:
+def _tiprack_geoms(
+    key: str,
+    labware: Labware,
+    tip_mesh: str,
+    book: flex_shell.AssetBook | None = None,
+    tip_family: str = "official",
+) -> list[str]:
     """Rack pad, rack body (its top below the tip tops) and one lathed tip per well, local frame.
 
     The rack body is named ``body_<key>``, not ``<key>_...``: it is a look, not a
@@ -685,10 +696,182 @@ def _tiprack_geoms(key: str, labware: Labware, tip_mesh: str) -> list[str]:
             f'<geom name="{key}_{name}" type="mesh" mesh="{tip_mesh}" '
             f'pos="{_f(well.x * MM)} {_f(well.y * MM)} {_f(end * MM)}" rgba="{TIP_RGBA}"/>'
         )
+    if book is not None:
+        # The original two boxes remain the authoritative clearance proxies.
+        # Put the visible shell on top of them so the holes expose the tips
+        # without changing any rack/well names consumed by the state machine.
+        geoms[:2] = [g.replace('<geom ', '<geom group="3" ', 1) for g in geoms[:2]]
+        inset = min(4.5, labware.x * 0.08, labware.y * 0.08)
+        wall = 2.2
+        # The dark lower cassette is a conspicuous part of the real rack. Keep
+        # the tip/rim height unchanged, but expose roughly the lower fifth of
+        # the body instead of burying it under a 4 mm coloured wall.
+        base_top = 16.0
+        seat = top - 1.1
+        if tip_family in {"official", "official_filter"} and labware.load_name.endswith("_20ul"):
+            rack_material = "labware_rack_green"
+        elif tip_family in {"official", "official_filter"} and labware.load_name.endswith("_200ul"):
+            rack_material = "labware_rack_yellow"
+        elif tip_family in {"official", "official_filter"} and labware.load_name.endswith("_1000ul"):
+            rack_material = "labware_rack_blue"
+        elif tip_family in {"official", "official_filter"} and labware.load_name.endswith("_50ul"):
+            rack_material = "labware_rack_magenta"
+        else:
+            rack_material = "labware_generic_rack"
+
+        def rounded(name: str, lo: tuple[float, float, float], hi: tuple[float, float, float], radius: float = 1.0) -> str:
+            return flex_shell.rbox(
+                book,
+                f"visual_{key}_{name}",
+                tuple(value * MM for value in lo),
+                tuple(value * MM for value in hi),
+                rack_material,
+                radius * MM,
+                group=0,
+            )
+
+        geoms.append(flex_shell.rbox(
+            book,
+            f"visual_{key}_base",
+            (1.0 * MM, 1.0 * MM, 0.6 * MM),
+            ((labware.x - 1.0) * MM, (labware.y - 1.0) * MM, base_top * MM),
+            "matte_black",
+            1.4 * MM,
+            group=0,
+        ))
+        for name, lo, hi in (
+            ("front", (1.2, 1.2, base_top - 0.2), (labware.x - 1.2, wall + 1.2, seat - 0.9)),
+            ("back", (1.2, labware.y - wall - 1.2, base_top - 0.2), (labware.x - 1.2, labware.y - 1.2, seat - 0.9)),
+            ("left", (1.2, wall + 1.2, base_top - 0.2), (wall + 1.2, labware.y - wall - 1.2, seat - 0.9)),
+            ("right", (labware.x - wall - 1.2, wall + 1.2, base_top - 0.2), (labware.x - 1.2, labware.y - wall - 1.2, seat - 0.9)),
+        ):
+            geoms.append(rounded(name, lo, hi, 0.9))
+        outer = flex_shell.rrect(
+            inset * MM,
+            (labware.x - inset) * MM,
+            inset * MM,
+            (labware.y - inset) * MM,
+            2.2 * MM,
+            2.2 * MM,
+        )
+        hole = flex_shell.rrect(
+            (inset + wall) * MM,
+            (labware.x - inset - wall) * MM,
+            (inset + wall) * MM,
+            (labware.y - inset - wall) * MM,
+            1.1 * MM,
+            1.1 * MM,
+        )
+        rim = book.extrusion(
+            f"flex_tip_rim_{labware.x:g}_{labware.y:g}_{seat:g}",
+            outer,
+            hole,
+            2,
+            (seat - 1.0) * MM,
+            (seat + 1.2) * MM,
+        )
+        geoms.append(flex_shell.mesh_geom(f"visual_{key}_rim", rim, "labware_rack_insert", 0))
+        openings = [(well.x - inset, well.y - inset, well.radius + 0.62) for well in labware.wells.values()]
+        insert_key = "flex_tip_insert_" + hashlib.sha256(repr((labware.x, labware.y, openings)).encode()).hexdigest()[:12]
+        try:
+            from sim.tube_rack_assets import write_insert
+
+            insert = book._mesh(
+                insert_key,
+                lambda path: write_insert(
+                    path,
+                    (labware.x - 2 * inset) * MM,
+                    (labware.y - 2 * inset) * MM,
+                    [tuple(value * MM for value in opening) for opening in openings],
+                    1.8 * MM,
+                    segments=12,
+                ),
+            )
+        except ValueError:
+            # A custom definition may put a hole too close to the edge. Its
+            # original box proxies still render and keep collision behavior.
+            insert = None
+        if insert is not None:
+            geoms.append(
+                flex_shell.mesh_geom(
+                    f"visual_{key}_insert",
+                    insert,
+                    "labware_rack_insert",
+                    0,
+                    (inset * MM, inset * MM, (seat - 0.8) * MM),
+                )
+            )
+        tip_material = {
+            "official": "labware_official_tip",
+            "official_filter": "labware_official_filter_tip",
+            "pe": "labware_pe_tip",
+            "generic": "labware_generic_tip",
+        }.get(tip_family, "labware_generic_tip")
+        tip_rgba = {
+            "official": "0.90 0.94 0.96 0.52",
+            "official_filter": "0.84 0.89 0.94 0.56",
+            "pe": "0.52 0.59 0.62 0.90",
+            "generic": "0.68 0.71 0.73 0.90",
+        }.get(tip_family, "0.68 0.71 0.73 0.90")
+        geoms[2:2 + len(labware.wells)] = [
+            g.replace(f'rgba="{TIP_RGBA}"', f'material="{tip_material}" rgba="{tip_rgba}"', 1)
+            for g in geoms[2:2 + len(labware.wells)]
+        ]
+        if tip_family in {"official", "official_filter"}:
+            from PIL import Image, ImageDraw
+
+            volume = next((v for v in ("20", "50", "200", "1000") if labware.load_name.endswith(f"_{v}ul")), "")
+            marker = "FILTER" if tip_family == "official_filter" else "STANDARD"
+            label_key = f"labware_official_label_{volume}_{marker.lower()}"
+            if label_key not in book._materials:
+                image = Image.new("RGB", (640, 132), (245, 246, 247))
+                draw = ImageDraw.Draw(image)
+                draw.text((18, 9), f"{volume} uL  /  {marker}", fill=(38, 43, 48), font=flex_shell._font(45, bold=True))
+                draw.text((21, 73), "OPENTRONS FLEX  ·  96 TIPS", fill=(88, 95, 102), font=flex_shell._font(24))
+                book.texture(label_key, image, specular=0.15, shininess=0.18)
+            geoms.append(flex_shell.label(
+                book,
+                f"visual_{key}_label",
+                (labware.x / 2 * MM, 1.35 * MM, 30 * MM),
+                (43 * MM, 9 * MM),
+                label_key,
+            ))
     return geoms
 
 
-PE_TIPRACKS = {"pe_50a_1_ts_96_tiprack_50ul", "pe_200a_1_ts_96_tiprack_200ul"}
+PE_TIPRACKS = frozenset({"pe_50a_1_ts_96_tiprack_50ul", "pe_200a_1_ts_96_tiprack_200ul"})
+OFFICIAL_TIPRACKS = frozenset({
+    "opentrons_flex_96_tiprack_20ul",
+    "opentrons_flex_96_tiprack_50ul",
+    "opentrons_flex_96_tiprack_200ul",
+    "opentrons_flex_96_tiprack_1000ul",
+})
+OFFICIAL_FILTER_TIPRACKS = frozenset({
+    "opentrons_flex_96_filtertiprack_20ul",
+    "opentrons_flex_96_filtertiprack_50ul",
+    "opentrons_flex_96_filtertiprack_200ul",
+    "opentrons_flex_96_filtertiprack_1000ul",
+})
+
+
+def tip_family_for_load_name(load_name: str) -> str:
+    """Return a conservative, name-based tip family.
+
+    Only the two verified PE definitions and the eight SDK Flex definitions
+    get branded geometry/materials. All other load names, including vendor
+    names that happen to contain ``filter``, use the neutral generic family;
+    dimensions alone must never turn an unknown definition into an official
+    or PE tip.
+    """
+
+    name = load_name.lower()
+    if name in PE_TIPRACKS:
+        return "pe"
+    if name in OFFICIAL_FILTER_TIPRACKS:
+        return "official_filter"
+    if name in OFFICIAL_TIPRACKS:
+        return "official"
+    return "generic"
 
 
 def _pe_tiprack_geoms(key: str, labware: Labware, book: flex_shell.AssetBook) -> list[str]:
@@ -702,8 +885,8 @@ def _pe_tiprack_geoms(key: str, labware: Labware, book: flex_shell.AssetBook) ->
     from PIL import Image, ImageDraw
     from sim.tube_rack_assets import write_insert
 
-    mesh = book.tip_mesh(labware.tip_length, 2 * labware.wells["A1"].radius, hollow=True)
-    geoms = _tiprack_geoms(key, labware, mesh)
+    mesh = book.tip_mesh(labware.tip_length, 2 * labware.wells["A1"].radius, hollow=True, family="pe")
+    geoms = _tiprack_geoms(key, labware, mesh, tip_family="pe")
     # A hidden proxy must retain alpha > 0 for the clearance sweep. Tip names
     # stay <key>_<well>, so rack pick-up/return visibility needs no special case.
     geoms[:2] = [g.replace('<geom ', '<geom group="3" ') for g in geoms[:2]]
@@ -777,6 +960,52 @@ def _plate_geoms(key: str, labware: Labware, liquid_wells: set[str], initial: di
     for name in sorted(liquid_wells):
         height, rgba = initial.get(name, (0.0, "0 0 0 0"))
         geoms.append(_liquid_geom(key, name, labware.wells[name], height, rgba))
+    return geoms
+
+
+def _preview_plate_geoms(key, labware, liquid_wells, initial, book):
+    geoms = _plate_geoms(key, labware, liquid_wells, initial)
+    if labware.load_name not in {"nest_96_wellplate_100ul_pcr_full_skirt", "corning_96_wellplate_360ul_flat"}:
+        return geoms
+
+    from sim.tube_rack_assets import write_insert
+
+    # Keep the original, named proxies for checking and the animated liquid
+    # columns for playback. The translucent shell and open lips travel with
+    # the same plate body. Fine wall thicknesses are appearance details.
+    x, y, z = labware.x, labware.y, labware.z
+    holes = [(well.x * MM, well.y * MM, (well.radius + 0.30) * MM) for well in labware.wells.values()]
+    if any(well.shape != "circular" for well in labware.wells.values()) or len(holes) != 96:
+        return geoms
+    mesh_id = hashlib.sha256(repr((x, y, holes)).encode()).hexdigest()[:12]
+    try:
+        top = book._mesh("plate_top_" + mesh_id, lambda path: write_insert(
+            path, x * MM, y * MM, holes, thickness=0.65 * MM, segments=12))
+    except ValueError:
+        return geoms
+
+    geoms = [g if "_liquid_" in g else g.replace("<geom ", '<geom group="3" ', 1) for g in geoms]
+    geoms.append(flex_shell.mesh_geom(f"visual_{key}_deck", top, "plate_moulding", 0, (0, 0, (z - 0.75) * MM)))
+    for side, lo, hi in (
+        ("front", (0, 0, 0), (x, 1, z - 0.2)),
+        ("back", (0, y - 1, 0), (x, y, z - 0.2)),
+        ("left", (0, 1, 0), (1, y - 1, z - 0.2)),
+        ("right", (x - 1, 1, 0), (x, y - 1, z - 0.2)),
+    ):
+        geoms.append(flex_shell.rbox(book, f"visual_{key}_{side}", tuple(v * MM for v in lo),
+                                     tuple(v * MM for v in hi), "plate_moulding", 0.4 * MM, group=0))
+    for name, well in labware.wells.items():
+        r, depth = well.radius * MM, well.depth * MM
+        foot = r * (0.12 if "pcr" in labware.load_name else 0.88)
+        # The first and last points close the well bottom. The open top has
+        # an annular rim whose inside matches the selected definition.
+        profile = [(0, 0), (foot, 0), (r + 0.28 * MM, 0.76 * depth),
+                   (r + 0.32 * MM, depth), (r, depth), (r, 0.76 * depth),
+                   (foot, 0.35 * MM), (0, 0.35 * MM)]
+        mesh_id = f"plate_cup_{labware.load_name}_{r:.6f}_{depth:.6f}"
+        cup = book._mesh(mesh_id, lambda path: flex_shell.write_lathe(path, profile, seg=16))
+        geoms.append(flex_shell.mesh_geom(f"visual_{key}_well_{name}", cup, "plate_clear_pp", 0,
+                                          (well.x * MM, well.y * MM, well.z * MM)))
     return geoms
 
 
@@ -860,7 +1089,7 @@ def _tuberack_geoms(key: str, labware: Labware, liquid_wells, initial, book) -> 
     return geoms
 
 
-def _trash_geoms(deck: Deck, bin_: TrashBin) -> list[str]:
+def _trash_geoms(deck: Deck, bin_: TrashBin, book: flex_shell.AssetBook) -> list[str]:
     """Open-topped bin over the addressable area's bounding box, walls 3 mm."""
 
     x0, y0, z0 = bin_.origin_mm
@@ -874,7 +1103,16 @@ def _trash_geoms(deck: Deck, bin_: TrashBin) -> list[str]:
         ("wall_left", (x0 + t / 2, y0 + sy / 2, z0 + sz / 2), (t, sy - 2 * t, sz), TRASH_RGBA),
         ("wall_right", (x0 + sx - t / 2, y0 + sy / 2, z0 + sz / 2), (t, sy - 2 * t, sz), TRASH_RGBA),
     )
-    return [_box(f"{name}_{part}", robot_m(deck, c), tuple(v * MM for v in size), rgba) for part, c, size, rgba in parts]
+    proxies = [_box(f"{name}_{part}", robot_m(deck, c), tuple(v * MM for v in size), rgba) for part, c, size, rgba in parts]
+    origin = robot_m(deck, (x0, y0, z0))
+    outer = flex_shell.rrect(0, sx * MM, 0, sy * MM, 4 * MM, 4 * MM)
+    inner = flex_shell.rrect(t * MM, (sx - t) * MM, t * MM, (sy - t) * MM, 2 * MM, 2 * MM)
+    walls = book.extrusion(f"bin_walls_{sx:g}_{sy:g}_{sz:g}", outer, inner, 2, 0, (sz - 1) * MM)
+    rim_inner = flex_shell.rrect(3.8 * MM, (sx - 3.8) * MM, 3.8 * MM, (sy - 3.8) * MM, 2 * MM, 2 * MM)
+    lip = book.extrusion(f"bin_lip_{sx:g}_{sy:g}_{sz:g}", outer, rim_inner, 2, (sz - 2.5) * MM, sz * MM)
+    return [proxies[0], *(g.replace("<geom ", '<geom group="3" ', 1) for g in proxies[1:]),
+            flex_shell.mesh_geom(f"visual_{name}_walls", walls, "matte_black", 0, origin),
+            flex_shell.mesh_geom(f"visual_{name}_lip", lip, "graphite", 0, origin)]
 
 
 def _module_geoms(deck: Deck, mod: Module) -> list[str]:
@@ -932,13 +1170,32 @@ def labware_xml(deck: Deck, item: Placed, spec: SceneSpec, book: flex_shell.Asse
     if lw.is_adapter and not lw.wells:
         h = item.height_mm if item.height_mm is not None else lw.z
         geoms = [_box(f"{item.key}_block", (lw.x / 2 * MM, lw.y / 2 * MM, h / 2 * MM), (lw.x * MM, lw.y * MM, max(h, 0.2) * MM), ADAPTER_RGBA)]
+    elif lw.load_name == "opentrons_96_pcr_adapter":
+        wells = {w for k, w in spec.liquid_wells if k == item.key}
+        initial = {w: v for (k, w), v in spec.initial_liquid.items() if k == item.key}
+        from sim.flex_adapter_visual import pcr_adapter_geoms
+
+        detailed = pcr_adapter_geoms(item.key, lw, _plate_geoms(item.key, lw, wells, initial), book)
+        geoms = detailed if detailed is not None else _preview_plate_geoms(item.key, lw, wells, initial, book)
     elif lw.is_tiprack:
-        geoms = (_pe_tiprack_geoms(item.key, lw, book) if lw.load_name in PE_TIPRACKS else
-                 _tiprack_geoms(item.key, lw, book.tip_mesh(lw.tip_length, 2 * lw.wells["A1"].radius)))
+        family = tip_family_for_load_name(lw.load_name)
+        geoms = (_pe_tiprack_geoms(item.key, lw, book) if family == "pe" else
+                 _tiprack_geoms(
+                     item.key,
+                     lw,
+                     book.tip_mesh(
+                         lw.tip_length,
+                         2 * lw.wells["A1"].radius,
+                         hollow=family in {"official", "generic"},
+                         family=family,
+                     ),
+                     book,
+                     family,
+                 ))
     else:
         wells = {w for k, w in spec.liquid_wells if k == item.key}
         initial = {w: v for (k, w), v in spec.initial_liquid.items() if k == item.key}
-        geoms = _tuberack_geoms(item.key, lw, wells, initial, book) if lw.is_tuberack else _plate_geoms(item.key, lw, wells, initial)
+        geoms = _tuberack_geoms(item.key, lw, wells, initial, book) if lw.is_tuberack else _preview_plate_geoms(item.key, lw, wells, initial, book)
     body = "\n      ".join(geoms)
     origin = robot_m(deck, item.origin_mm)
     if not item.movable:
@@ -960,24 +1217,32 @@ def build_xml(deck: Deck, spec: SceneSpec, assets: Path = ASSETS) -> str:
     book = flex_shell.AssetBook(assets)
     flex_shell.make_textures(book, layout, deck, spec.title, len(spec.placed))
     ranges = layout.joint_ranges()
-    pe_tips = {(lw.labware.tip_length, 2 * lw.labware.wells["A1"].radius)
-               for lw in spec.placed if lw.labware.load_name in PE_TIPRACKS}
     def tip_spec(d: TipDims) -> flex_shell.TipSpec:
-        return flex_shell.TipSpec(book.tip_mesh(d.length_mm, d.top_diameter_mm,
-                                 hollow=(d.length_mm, d.top_diameter_mm) in pe_tips), d.reach_mm, d.length_mm)
+        return flex_shell.TipSpec(
+            book.tip_mesh(d.length_mm, d.top_diameter_mm,
+                          hollow=d.family in {"official", "generic", "pe"}, family=d.family),
+            d.reach_mm,
+            d.length_mm,
+            family=d.family,
+        )
 
     tips = {}
     for tool, d in spec.tips.items():
         primary = tip_spec(d)
-        tips[tool] = flex_shell.TipSpec(primary.mesh, primary.reach_mm, primary.length_mm,
-                                      tuple(tip_spec(v) for v in spec.tip_types.get(tool, ()) if v != d))
+        tips[tool] = flex_shell.TipSpec(
+            primary.mesh,
+            primary.reach_mm,
+            primary.length_mm,
+            tuple(tip_spec(v) for v in spec.tip_types.get(tool, ()) if v != d),
+            family=primary.family,
+        )
     faces = {
         tool: flex_shell.pipette_face_material(book, tool, volume, channels)
         for tool, (volume, channels) in spec.faces.items()
     }
 
     labware = [labware_xml(deck, item, spec, book, ranges) for item in spec.placed]
-    trash = [g for bin_ in spec.trash for g in _trash_geoms(deck, bin_)]
+    trash = [g for bin_ in spec.trash for g in _trash_geoms(deck, bin_, book)]
     modules = []
     for mod in spec.modules:
         detail = module_xml(deck, mod, book, robot_m)
