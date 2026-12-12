@@ -2,6 +2,10 @@
 
 The same Flex chassis is assembled from each protocol analysis. The model supports single- and eight-channel Flex instruments on either mount and a gripper. The 96-channel head is outside this model's coverage. No photograph, robot connection or saved bench layout is needed.
 
+![Exterior and interior studio renders of the same simulated move from C4 to B2](assets/flex-model/studio.jpg)
+
+Both views show frame 152 of the staging example below. The Blender render uses separate studio lighting and materials. Its 898 named geometries came from the browser scene. After reopening the file, all ten moving bodies retained the simulator's translations across 508 samples at 30 fps. This checks export consistency only. The browser views below use real-time lighting.
+
 The plugin exports meshes in metres, with body-local poses and the IDs used by the playback timeline. Each geometry has a name, a body name and a material name in `view.json`. The browser reads the exported geometry. A Blender importer or a camera replay can bind moving parts to those same bodies. Resolve names against each export. Numeric IDs and generated labware prefixes depend on the loaded deck. Use the matching analysis to identify a particular plate across different protocols.
 
 ## Geometry sources

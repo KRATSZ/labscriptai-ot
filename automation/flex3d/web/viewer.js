@@ -585,9 +585,12 @@ function mount(payload) {
     floor.userData.sceneGroup = 1;
     scene.add(floor);
   }
+  // In perspective the nearest bottom corner projects much farther from
+  // the centre than the far edge of the roof. Keep both in the reset view.
+  const machineOffset = isFlex ? new THREE.Vector3(1, -2.05, 0.72) : new THREE.Vector3(0.75, -1.55, 0.55);
   const machinePose = {
-    position: center.clone().add(new THREE.Vector3(radius * 0.75, -radius * 1.55, radius * 0.55)).toArray(),
-    target: [center.x, center.y - radius * 0.08, center.z], fov: 38,
+    position: center.clone().addScaledVector(machineOffset, radius).toArray(),
+    target: [center.x, center.y - radius * 0.08, center.z - (isFlex ? radius * 0.105 : 0)], fov: 38,
   };
   function fitWidth() {
     // Leave room for the full front edge (including raised staging slots)
