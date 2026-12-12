@@ -165,9 +165,10 @@ def well_block(name, origin, size=(127.76, 85.48), depth=9, rings=False):
                  ((gridx+108+(x0+sx-gridx-108)/2,y0+sy/2,z-depth/2),(x0+sx-gridx-108,sy,depth)),
                  ((gridx+54,y0+(gridy-y0)/2,z-depth/2),(108,gridy-y0,depth)),
                  ((gridx+54,gridy+72+(y0+sy-gridy-72)/2,z-depth/2),(108,y0+sy-gridy-72,depth))]:
-        box(name+'_border',p,s,'aluminium',.3)
+        box(name+'_border',p,s,'black' if rings else 'aluminium',.3)
     verts, faces = [], []
-    radius = 3.25 if rings else 2.85
+    collars, collar_faces = [], []
+    radius = 4.06 if rings else 2.85
     for col in range(12):
         for row in range(8):
             cx, cy = gridx+4.5+col*9, gridy+4.5+row*9
@@ -178,7 +179,7 @@ def well_block(name, origin, size=(127.76, 85.48), depth=9, rings=False):
                     c, s = math.cos(angle), math.sin(angle)
                     if layer == 0:
                         t = 4.5 / max(abs(c),abs(s)); zz=z; rr=t
-                    else: rr = radius if layer == 1 else radius*.68; zz = z if layer == 1 else z-depth
+                    else: rr = radius if layer == 1 or rings else radius*.68; zz = z if layer == 1 else z-depth
                     verts.append((cx+c*rr,cy+s*rr,zz))
             for layer in range(2):
                 for i in range(24):
@@ -186,8 +187,26 @@ def well_block(name, origin, size=(127.76, 85.48), depth=9, rings=False):
                     faces.append((a,b,b+24,a+24))
             cylinder(name+'_dark_bottom', (cx,cy,z-depth+.12), radius*.68,.25,'well',vertices=16)
             if rings:
-                # Recessed ring magnet, independently readable in a close view.
-                cylinder(name+'_magnet_core',(cx,cy,z-1.2),1.55,1.0,'steel',vertices=16)
+                # A bevel around each open bore catches light from both sides.
+                # Illustrative profile, kept below the nominal 38 mm seat.
+                profile = [(3.97, -depth), (3.97, -.30), (3.73, -.05),
+                           (2.20, -.05), (1.84, -.44), (1.84, -depth)]
+                first = len(collars)
+                for layer, (r, dz) in enumerate(profile):
+                    for i in range(24):
+                        angle = math.tau * i / 24
+                        collars.append((cx + r*math.cos(angle), cy + r*math.sin(angle), z + dz))
+                        a = first + layer*24 + i
+                        b = first + layer*24 + (i+1)%24
+                        offset = 24 if layer < len(profile)-1 else -24*layer
+                        collar_faces.append((a,b,b+offset,a+offset))
+    if rings:
+        rings_mesh = bpy.data.meshes.new(name+'_collars')
+        rings_mesh.from_pydata(collars, [], collar_faces)
+        rings_mesh.update()
+        rings_obj = bpy.data.objects.new(name+'_collars', rings_mesh)
+        SCENE.collection.objects.link(rings_obj)
+        finish(rings_obj, name+'_collars', 'steel')
     mesh=bpy.data.meshes.new(name);mesh.from_pydata(verts,[],faces);mesh.update()
     obj=bpy.data.objects.new(name,mesh);SCENE.collection.objects.link(obj)
     finish(obj,name,'black' if rings else 'aluminium')
@@ -331,6 +350,7 @@ def build_mag():
     box('base_foot',(68,47,2),(132,90,4),'black',1)
     box('upper_plate',(68,47,31),(132,90,8),'black',1)
     well_block('ring_magnet_array',(4.125,4.125,38),(127.75,85.75),3,True)
+    text('top_label','Magnetic Block',(68,7.4,38.15),3.5,'white')
     for x in (3,133):
         for y in (3,91):
             box('corner_retainer',(x,y,39),(6,6,12),'black',.7)

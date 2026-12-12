@@ -11,8 +11,9 @@ from xml.etree import ElementTree
 import numpy as np
 from opentrons_shared_data.labware import load_definition
 
-from sim.flex_protocol import ProtocolError, load_analysis, plan
-from sim.flex_scene import _preview_plate_geoms, labware_from_definition, load_deck
+from sim.flex_deck_visual import panel_geoms
+from sim.flex_protocol import ProtocolError, _staging_deck, load_analysis, plan, scene_spec
+from sim.flex_scene import DECK_PATH, _preview_plate_geoms, labware_from_definition, load_deck
 from sim.flex_shell import AssetBook
 from sim.play_protocol import check_clearance, check_targets
 from sim.web_player import Model
@@ -58,6 +59,55 @@ class FlexAssembly(unittest.TestCase):
         np.testing.assert_allclose(xy("gripper_center") - xy("tip"), [71.55, -4.575], atol=1e-5)
         np.testing.assert_allclose(xy("tip_8_A") - xy("tip"), [-54, 6], atol=1e-5)
         np.testing.assert_allclose(xy("tip_8_H") - xy("tip_8_A"), [0, -63], atol=1e-5)
+
+    def test_staging_mesh_planes_and_seams(self):
+        """Measure the actual meshes in the robot frame, including MuJoCo recentering."""
+        scene = self.staging.scene
+        scene.at(0)
+        model, data = scene.model, scene.data
+
+        def vertices(name):
+            gid = model.geom(name).id
+            mesh = model.geom_dataid[gid]
+            start = model.mesh_vertadr[mesh]
+            local = model.mesh_vert[start:start + model.mesh_vertnum[mesh]]
+            return (local @ data.geom_xmat[gid].reshape(3, 3).T + data.geom_xpos[gid]) * 1000
+
+        for row in ("C", "D"):
+            base = vertices(f"slot_{row}3")
+            step = vertices(f"staging_{row}4")
+            np.testing.assert_allclose(base[:, 2].max(), 0, atol=0.001)
+            np.testing.assert_allclose(step[:, 2].min(), 0, atol=0.001)
+            np.testing.assert_allclose(step[step[:, 2] > 1, 2], 14.5, atol=0.001)
+            # The shared base reaches the outer ledge. Row seams run straight through.
+            np.testing.assert_allclose(base.max(0)[:2], step.max(0)[:2], atol=0.001)
+            np.testing.assert_allclose(base[:, 1].min(), step[:, 1].min(), atol=0.001)
+            for col, height in (("3", 0), ("4", 14.5)):
+                key = f"slot_{row}{col}"
+                self.assertLess(vertices(key + "_recess")[:, 2].max(),
+                                vertices(key + "_insert")[:, 2].max())
+                np.testing.assert_allclose(vertices(key + "_bl_foot")[:, 2].min(), height, atol=0.001)
+        c, d = vertices("staging_C4"), vertices("staging_D4")
+        np.testing.assert_allclose(c, d + [0, 107, 0], atol=0.001)
+        np.testing.assert_allclose(c[:, 1].min() - d[:, 1].max(), 1.2, atol=0.001)
+
+    def test_staging_adapter_follows_any_subset_of_rows(self):
+        base, definition = load_deck(), json.loads(DECK_PATH.read_text())
+        spec = scene_spec(self.staging.plan)
+        book = AssetBook(self.folder / "panel_permutations")
+        for mask in range(16):
+            rows = [row for i, row in enumerate("ABCD") if mask & (1 << i)]
+            commands = [{"commandType": "loadLabware", "params": {"location": {"slotName": r + "4"}}}
+                        for r in rows]
+            deck = _staging_deck(base, definition, commands)
+            spec.staging = {name: pos for name, pos in deck.slots.items() if name.endswith("4")}
+            parts = {g.get("name"): g for g in map(ElementTree.fromstring, panel_geoms(book, deck, spec))}
+            for row in "ABCD":
+                with self.subTest(mask=mask, row=row):
+                    self.assertEqual(f"staging_{row}4" in parts, row in rows)
+                    self.assertEqual(f"slot_{row}4_insert" in parts, row in rows)
+                    self.assertEqual(f"panel_{row}3_screw1" in parts, row not in rows)
+                    self.assertNotIn(f"panel_{row}4_screw1", parts)
 
     def test_open_wells_keep_their_centres_clearance_proxies_and_liquid(self):
         book = AssetBook(self.folder / "openings")

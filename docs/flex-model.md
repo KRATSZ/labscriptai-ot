@@ -4,7 +4,9 @@ The same Flex chassis is assembled from each protocol analysis. The model suppor
 
 ![Exterior and interior studio renders of the same simulated move from C4 to B2](assets/flex-model/studio.jpg)
 
-Both views show frame 152 of the staging example below. The Blender render uses separate studio lighting and materials. Its 898 named geometries came from the browser scene. After reopening the file, all ten moving bodies retained the simulator's translations across 508 samples at 30 fps. This checks export consistency only. The browser views below use real-time lighting.
+Both views show frame 152 of the staging example below. The Blender render uses separate studio lighting and materials. Its 965 named geometries came from the browser scene. After reopening the file, all ten moving bodies retained the simulator's translations across 508 samples at 30 fps. This checks export consistency only. The browser views below use real-time lighting.
+
+The front frame has a curved edge around the door, separate hinge barrels and a recessed diffuser surround. The top window, side panel joint, rail trim and display housing are illustrative. The screen shows a static preview of the loaded analysis. It has no connection to the robot.
 
 The plugin exports meshes in metres, with body-local poses and the IDs used by the playback timeline. Each geometry has a name, a body name and a material name in `view.json`. The browser reads the exported geometry. A Blender importer or a camera replay can bind moving parts to those same bodies. Resolve names against each export. Numeric IDs and generated labware prefixes depend on the loaded deck. Use the matching analysis to identify a particular plate across different protocols.
 
@@ -14,6 +16,7 @@ The plugin exports meshes in metres, with body-local poses and the IDs used by t
 | --- | --- |
 | [Flex specifications](https://opentrons.com/robots/flex) and [robot description](https://docs.opentrons.com/flex/system-description/robot/) | The nominal outer envelope is 870 × 690 × 840 mm. A 7-inch screen, removable deck plates, the blue rear-left clip and three clear clips follow the product references. The display image, side panels, rear cover, lighting and internal framing are visual estimates. |
 | [Deck definition in this plugin](../automation/flex3d/cad/flex/deck/ot3_standard.json) and [module caddies](https://docs.opentrons.com/flex/modules/caddy/) | Slot placement, staging offsets and module interfaces. The magnetic block rests on the slot. A powered module, trash bin or chute replaces the standard panel. The thermocycler occupies A1 and B1. |
+| [Staging area quickstart, pp. 1–3](https://insights.opentrons.com/hubfs/Products/Flex/Staging%20Area%20Slot%20Quickstart%20Guide.pdf) | The adapter has a single base spanning columns 3 and 4. The recessed inserts, ribs on the guides, fasteners, seam width and edge radii are visual estimates. Only slot origins and the raised seat height follow the deck definition. |
 | [Mount offsets](https://github.com/Opentrons/opentrons/blob/v9.1.2/api/src/opentrons/config/defaults_ot3.py#L77-L79), [single-channel](https://github.com/Opentrons/opentrons/blob/v9.1.2/shared-data/pipette/definitions/2/geometry/single_channel/p1000/3_6.json), [eight-channel](https://github.com/Opentrons/opentrons/blob/v9.1.2/shared-data/pipette/definitions/2/geometry/eight_channel/p1000/3_6.json) and [gripper](https://github.com/Opentrons/opentrons/blob/v9.1.2/shared-data/gripper/definitions/1/gripperV1.3.json) in v9.1.2 | With the right single-channel nozzle at (0, 0) mm, the left single-channel nozzle is at (−54, 0), the left eight-channel A nozzle at (−54, +6), and the jaw centre at (+71.55, −4.575). Positive Y points toward the rear. These are nominal XY offsets. Vertical profiles and the mounting structure are approximations. |
 | [Opentrons Labware Library](https://labware.opentrons.com/) and [definition format](https://docs.opentrons.com/flex/labware/definitions/) | Use the definition selected by the analysis for well centres, tip length and rack dimensions. Official Flex racks have distinct filtered and unfiltered load names. |
 | [Local PE definitions](../automation/labware/pe_tiprack_config.json) | The PE-50A-1-TS and PE-200A-1-TS use project-supplied dimensions and overlap values. Identical nominal volume or tip length is insufficient to identify their rack or mounted appearance. |
@@ -38,6 +41,12 @@ The A3 waste bin has a rolled lip. The thermocycler lid carries the silver hinge
 Run `-m sim.web_player --protocol tests/fixtures/flex_staging_inspection.py` from the same directory. In this [second dry example](../automation/flex3d/tests/fixtures/flex_staging_inspection.py), the gripper moves an empty plate from C4 to B2 to D4. The raised seats are 14.5 mm above the normal deck plane. The script uses an eight-channel pipette on the left and a single-channel pipette on the right. Switching scripts rebuilds the deck without carrying over the extra slots.
 
 ![A gripper carrying the plate from C4 with the magnetic block on C3](assets/flex-model/staging.jpg)
+
+![Close-up and overhead view of the common base, level C4 and D4 seats and open magnetic block rings](assets/flex-model/deck-detail.jpg)
+
+In each selected row the normal panel at position 3 extends under the raised seat at position 4. C4 and D4 share the same top plane. The seam between rows continues through both columns. The oblique view shows the step at the boundary of columns 3 and 4. The 96 metal collars on the magnetic block have open centres and sit below its nominal 38 mm labware interface. The ring profiles are approximate.
+
+The [assembly tests](../automation/flex3d/tests/test_flex_assembly.py) cover all 16 choices of staging rows. The C4/D4 test transforms the actual mesh vertices back into robot coordinates and compares the upper planes, base edges, row gap and clip heights. Its tolerances apply only to the exported geometry.
 
 The analysis supplies evidence about fixtures. A load or move that refers to A4–D4 requests the corresponding shelf, including a destination that starts empty. The planner rejects pipette access to wells on a staged plate. An unused fixture absent from the command stream cannot be inferred. The clearance sweep samples keyframes and 80 ms intervals using bounding boxes, including the raised shelves. Clip ribs, handles and fasteners are illustrative. This check cannot certify physical clearances on a particular machine.
 
@@ -65,10 +74,10 @@ One run per revision on Apple M5, Chrome 158.0.8127.90 using ANGLE/Metal. The ba
 
 | View | Draw calls, before → after | Triangles, before → after | FPS, before → after | p95 ms, before → after |
 | --- | ---: | ---: | ---: | ---: |
-| Enclosure | 770 → 387 | 336,780 → 398,334 | 60.0 → 60.0 | 16.8 → 16.8 |
-| Pipette and rack | 472 → 284 | 230,104 → 330,288 | 60.0 → 60.0 | 16.8 → 16.7 |
-| Modules | 703 → 295 | 300,256 → 339,720 | 60.0 → 60.0 | 16.8 → 16.8 |
+| Enclosure | 770 → 414 | 336,780 → 405,850 | 60.0 → 60.0 | 16.8 → 16.8 |
+| Pipette and rack | 472 → 288 | 230,104 → 327,344 | 60.0 → 60.0 | 16.8 → 16.7 |
+| Modules | 703 → 299 | 300,256 → 336,776 | 60.0 → 60.0 | 16.8 → 16.7 |
 
-The uncompressed scene grew from 3.97 MB to 6.38 MB. The viewer shares repeated mesh buffers and batches fixed opaque parts and deck clips within a body. It redraws Flex when the operator moves the camera, a texture loads, or the scene changes. After the last orbit, 60 idle display intervals caused 60 scene redraws on the baseline and zero in the revised viewer. These results describe browser rendering on this device. Camera inference and network latency require separate measurements.
+The uncompressed scene grew from 3.97 MB to 6.49 MB. The viewer shares repeated mesh buffers and batches fixed opaque parts and deck clips within a body. It redraws Flex when the operator moves the camera, a texture loads, or the scene changes. After the last orbit, 60 idle display intervals caused 60 scene redraws on the baseline and zero in the revised viewer. These results describe browser rendering on this device. Camera inference and network latency require separate measurements.
 
 Project citation: Gao, Yuan et al. “Autonomous Liquid-handling Robotics Scripting for Accessible and Responsible Protein Engineering.” bioRxiv (2025). [Preprint](https://doi.org/10.1101/2025.09.30.679666)

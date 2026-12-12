@@ -62,6 +62,21 @@ class ModuleAssets(unittest.TestCase):
         self.scene.at(step.t0)
         self.assertGreater(self.model.geom_rgba[gid, 3], .9)
 
+    def test_magnetic_block_has_96_open_metal_rings_below_the_seat(self):
+        folder, pack = load_pack()
+        block = pack['magneticBlockV1']
+        part = next(p for p in block['parts'] if p['name'] == 'base_steel')
+        lines = (folder / part['file']).read_text().splitlines()
+        vertices = np.array([line.split()[1:] for line in lines if line.startswith('v ')], dtype=float)
+        self.assertLessEqual(vertices[:, 2].max(), block['interface_origin_mm'][2])
+        top = vertices[vertices[:, 2] > 37.9, :2]
+        for x in 18.5 + 9 * np.arange(12):
+            for y in 15.5 + 9 * np.arange(8):
+                r = np.linalg.norm(top - [x, y], axis=1)
+                self.assertGreater(r.min(), 1)
+                self.assertGreaterEqual(np.count_nonzero(r < 2.5), 16)
+                self.assertGreaterEqual(np.count_nonzero((r > 3.5) & (r < 4.5)), 16)
+
     def test_silver_hinge_cover_moves_with_the_red_pad(self):
         step = next(s for s in self.plan.steps if s.kind == 'thermocycler/closeLid')
         cover = self.model.geom('mod1_visual_lid_hinge_cover').id

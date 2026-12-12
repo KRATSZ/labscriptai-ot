@@ -22,7 +22,8 @@ angles the vendor publishes. So:
   the USB strip.
 * back: no photo at all. One plain silver panel that follows the frame
   profile.
-* cable chain: short representative section. Rear connectors are omitted.
+* roof, side trim, hinge and cable chain details are visual estimates.
+  Rear connectors are omitted.
 
 Overall size is 87 x 69 x 84 cm (W x D x H) from NOTES.md. Slot size and
 positions come from ``cad/flex/deck/ot3_standard.json`` through
@@ -534,15 +535,29 @@ def write_beveled_frame(
             result.append(summed / norm)
         return result
 
-    def bevel_normals(loop, sign: float) -> list[np.ndarray]:
-        face = np.array((0.0, -1.0, 0.0))
-        return [((side + face) / (np.linalg.norm(side + face) or 1.0)) for side in edge_normals(loop, sign)]
-
     def connect(a, b, facing) -> None:
         for k in range(len(a)):
             k2 = (k + 1) % len(a)
-            mesh.tri(a[k], a[k2], b[k2], facing)
-            mesh.tri(a[k], b[k2], b[k], facing)
+            normal = facing[k] if isinstance(facing, list) else facing
+            mesh.tri(a[k], a[k2], b[k2], normal)
+            mesh.tri(a[k], b[k2], b[k], normal)
+
+    def roundover(face, wall, sign):
+        # Tangent at both ends. Keep the broad face planar so the long
+        # reflection follows the radius instead of crossing the window.
+        front = np.array([0.0, -1.0, 0.0])
+        sides = edge_normals(wall, sign)
+        first = last = add_loop(face, lo, front)
+        for theta in np.linspace(0, math.pi / 2, 7)[1:]:
+            t = math.sin(theta)
+            section = np.asarray(face) * (1 - t) + np.asarray(wall) * t
+            normals = [front * math.cos(theta) + side * t for side in sides]
+            ring = add_loop(section, lo + bevel * (1 - math.cos(theta)), normals)
+            connect(last, ring, normals)
+            last = ring
+        back = add_loop(wall, hi, sides)
+        connect(last, back, sides)
+        return first, add_loop(wall, hi, -front)
 
     # Outer boundary shrinks on the front; the aperture grows on the front.
     # The generic point lists are still accepted here so the helper remains
@@ -552,19 +567,8 @@ def write_beveled_frame(
     hole_front = hole if front_hole is None else front_hole
     if len(outer_front) != len(outer) or len(hole_front) != len(hole):
         raise ValueError("beveled frame front loops must match side loop counts")
-    outer_side = add_loop(outer, lo + bevel, bevel_normals(outer, 1.0))
-    hole_side = add_loop(hole, lo + bevel, bevel_normals(hole, -1.0))
-    outer_back = add_loop(outer, hi, np.array([0.0, 1.0, 0.0]))
-    hole_back = add_loop(hole, hi, np.array([0.0, 1.0, 0.0]))
-    outer_front_bevel = add_loop(outer_front, lo, bevel_normals(outer_front, 1.0))
-    hole_front_bevel = add_loop(hole_front, lo, bevel_normals(hole_front, -1.0))
-    outer_front_face = add_loop(outer_front, lo, np.array([0.0, -1.0, 0.0]))
-    hole_front_face = add_loop(hole_front, lo, np.array([0.0, -1.0, 0.0]))
-
-    connect(outer_front_bevel, outer_side, np.array([0.0, -1.0, 0.0]))
-    connect(hole_front_bevel, hole_side, np.array([0.0, -1.0, 0.0]))
-    connect(outer_side, outer_back, np.array([0.0, 0.0, 1.0]))
-    connect(hole_side, hole_back, np.array([0.0, 0.0, -1.0]))
+    outer_front_face, outer_back = roundover(outer_front, outer, 1.0)
+    hole_front_face, hole_back = roundover(hole_front, hole, -1.0)
     connect(outer_front_face, hole_front_face, np.array([0.0, -1.0, 0.0]))
     connect(outer_back, hole_back, np.array([0.0, 1.0, 0.0]))
     mesh.write(path)
@@ -888,40 +892,28 @@ def _logo() -> Image.Image:
 
 def _screen(title: str, labware_count: int) -> Image.Image:
     w, h = 880, 550
-    img = Image.new("RGB", (w, h), (8, 9, 10))
+    img = Image.new("RGB", (w, h), (248, 249, 248))
     draw = ImageDraw.Draw(img)
-    pad = 0
-    draw.rectangle((pad, pad, w - pad, h - pad), fill=(246, 247, 249))
-    draw.text((pad + 26, pad + 22), "LOCAL PREVIEW", font=_font(26), fill=(110, 116, 124))
-    title_font = _font(36, bold=True, cjk=not title.isascii())
-    while draw.textlength(title, font=title_font) > w - 2 * pad - 230 and len(title) > 4:
-        title = title.rstrip("\u2026")[:-1].rstrip() + "\u2026"
-    draw.text((pad + 26, pad + 56), title, font=title_font, fill=(22, 26, 32))
-    rx, ry, r = w - pad - 140, pad + 54, 28
-    draw.ellipse((rx - r, ry - r, rx + r, ry + r), fill=(214, 58, 58))
-    draw.line((rx - 10, ry - 10, rx + 10, ry + 10), fill=(255, 255, 255), width=6)
-    draw.line((rx - 10, ry + 10, rx + 10, ry - 10), fill=(255, 255, 255), width=6)
-    bx = w - pad - 66
-    draw.ellipse((bx - r, ry - r, bx + r, ry + r), fill=(0, 108, 250))
-    draw.polygon([(bx - 8, ry - 13), (bx - 8, ry + 13), (bx + 14, ry)], fill=(255, 255, 255))
-    rows = (
-        ("Instruments", "Protocol model", (226, 232, 237), None),
-        ("Modules", "Protocol model", (226, 232, 237), None),
-        ("Labware", f"{labware_count} on deck", (226, 229, 233), None),
-        ("Robot connection", "Not checked", (226, 229, 233), None),
-    )
-    y = pad + 128
-    for title, status, fill, dot in rows:
-        draw.rounded_rectangle((pad + 20, y, w - pad - 20, y + 74), 14, fill=fill)
-        x_text = pad + 46
-        if dot:
-            draw.ellipse((pad + 38, y + 23, pad + 66, y + 51), fill=dot)
-            draw.line((pad + 45, y + 37, pad + 51, y + 44, pad + 60, y + 30), fill=(255, 255, 255), width=4)
-            x_text = pad + 84
-        draw.text((x_text, y + 20), title, font=_font(30, bold=True), fill=(22, 26, 32))
-        status_font = _font(24)
-        draw.text((w - pad - 50 - draw.textlength(status, font=status_font), y + 25), status, font=status_font, fill=(80, 86, 94))
-        y += 90
+    ink = (24, 30, 37)
+    # Static local preview. The colours distinguish sections, never a
+    # successful check, a hardware state, or an available live action.
+    for x, text in ((28, "Flex"), (178, "Protocols"), (405, "Instruments"), (696, "Settings")):
+        draw.text((x, 20), text, font=_font(32, bold=x == 28), fill=ink)
+    draw.rectangle((28, 71, 95, 77), fill=ink)
+    draw.line((0, 78, w, 78), fill=(160, 166, 169), width=2)
+    title_font = _font(38, bold=True, cjk=not title.isascii())
+    while draw.textlength(title, font=title_font) > w - 55 and len(title) > 4:
+        title = title.rstrip("…")[:-1].rstrip() + "…"
+    draw.text((26, 105), title, font=title_font, fill=ink)
+    for x, fill, heading, line, detail in (
+        (24, (255, 221, 145), "Deck layout", f"{labware_count} labware", "Protocol model"),
+        (450, (143, 227, 196), "Simulation", "Local preview", "Robot not checked"),
+    ):
+        draw.rounded_rectangle((x, 180, x + 405, 524), 22, fill=fill)
+        draw.ellipse((x + 22, 209, x + 40, 227), fill=ink)
+        draw.text((x + 57, 198), heading, font=_font(31), fill=ink)
+        draw.text((x + 22, 262), line, font=_font(41, bold=True), fill=ink)
+        draw.text((x + 22, 456), detail, font=_font(29), fill=ink)
     return img
 
 
@@ -1029,15 +1021,15 @@ def materials_xml() -> str:
     <material name="brushed_steel" rgba="0.68 0.70 0.72 1" specular="0.8" shininess="0.49" reflectance="0.14" metallic="0.78" roughness="0.32"/>
     <material name="glass" rgba="0.70 0.80 0.88 0.045" specular="0.9" shininess="0.95"/>
     <material name="tint" rgba="0.68 0.72 0.75 0.08" specular="0.35" shininess="0.6"/>
-    <material name="led_blue" rgba="0.06 0.40 1.0 1" emission="0.65" specular="0"/>
+    <material name="roof_tint" rgba="0.21 0.28 0.32 0.53" specular="0.48" shininess="0.78"/>
     <material name="led_diffuser" rgba="0.92 0.97 1.0 1" emission="0.95" specular="0.05"/>
     <material name="steel_dark" rgba="0.34 0.37 0.40 1" specular="0.70" shininess="0.68" reflectance="0.12" metallic="0.70" roughness="0.35"/>
     <material name="fastener" rgba="0.66 0.69 0.72 1" specular="0.88" shininess="0.82" reflectance="0.18" metallic="0.88" roughness="0.18"/>
     <material name="led_white" rgba="1 1 1 1" emission="0.9"/>
     <material name="accent_blue" rgba="0.12 0.45 0.90 1" specular="0.3" emission="0.15" metallic="0.16" roughness="0.40"/>
     <material name="slot_plate" rgba="0.82 0.84 0.85 1" specular="0.55" shininess="0.5" metallic="0.50" roughness="0.42"/>
-    <material name="clip_blue" rgba="0.08 0.57 0.85 0.42" specular="0.75" shininess="0.67"/>
-    <material name="clip_clear" rgba="0.94 0.97 0.97 0.26" specular="0.8" shininess="0.75"/>
+    <material name="clip_blue" rgba="0.11 0.50 0.78 0.36" specular="0.75" shininess="0.67"/>
+    <material name="clip_clear" rgba="0.93 0.96 0.98 0.22" specular="0.8" shininess="0.75"/>
     <material name="tip_marker" rgba="0.95 0.22 0.15 1" emission="0.3"/>
     <material name="lens" rgba="0.02 0.03 0.05 1" specular="0.9" shininess="0.9"/>
     """
@@ -1068,7 +1060,7 @@ def chassis_xml(book: AssetBook, layout: Layout, panels: list[str]) -> str:
 
     front = rrect(L.x0, L.x1, floor_z, L.z1, CORNER_BOTTOM_R, CORNER_TOP_R)
     window = rrect(post_l, post_r, SILL, TOP_FRAME, 0.012, 0.012)
-    frame_bevel = 0.003
+    frame_bevel = 0.010
     front_face = rrect(
         L.x0 + frame_bevel, L.x1 - frame_bevel,
         floor_z + frame_bevel, L.z1 - frame_bevel,
@@ -1087,12 +1079,26 @@ def chassis_xml(book: AssetBook, layout: Layout, panels: list[str]) -> str:
         )
     )
 
-    # Silver frame: top arch and base run the full depth; side walls carry the windows.
-    top = [(sx0, TOP_FRAME), (L.ix0, TOP_FRAME), (L.ix0, L.iz1), (L.ix1, L.iz1), (L.ix1, TOP_FRAME), (sx1, TOP_FRAME)]
-    top += arc((sx1 - rt, sz1 - rt), rt, 0, 90) + arc((sx0 + rt, sz1 - rt), rt, 90, 180)
+    # Separate side arches leave a real aperture through the roof.
+    xl, xr = sx0 + rt, sx1 - rt
+    arch = [(sx0, TOP_FRAME), (L.ix0, TOP_FRAME), (L.ix0, L.iz1), (xl, L.iz1)]
+    arch += arc((xl, sz1 - rt), rt, 90, 180)
+    for side, profile in (("left", arch), ("right", [(2 * cx - x, z) for x, z in arch])):
+        rail = book.extrusion("arch_" + side, profile, None, 1, ys0, ys1)
+        g.append(mesh_geom("shell_arch_" + side, rail, "aluminum", 1))
+
+    def roof(inset, radius):
+        return rrect(xl + inset, xr - inset, ys0 + inset, ys1 - inset, radius, radius, seg=6)
+
+    outside, lip, opening = roof(0, 0.001), roof(0.027, 0.015), roof(0.036, 0.008)
+    frame = book.extrusion("shell_top", outside, lip, 2, L.iz1, sz1)
+    seal = book.extrusion("roof_seal", lip, opening, 2, L.iz1, sz1 - 0.0008)
+    pane = book.extrusion("roof_glass", opening, None, 2, sz1 - 0.008, sz1 - 0.002)
+    g.append(mesh_geom("shell_top", frame, "aluminum", 1))
+    g.append(mesh_geom("visual_roof_gasket", seal, "rubber_gasket", 1))
+    g.append(mesh_geom("roof_glass", pane, "roof_tint", 2))
     base = arc((sx0 + rb, sz0 + rb), rb, 180, 270) + arc((sx1 - rb, sz0 + rb), rb, 270, 360)
     base += [(sx1, SILL), (L.ix1, SILL), (L.ix1, DECK_UNDER), (L.ix0, DECK_UNDER), (L.ix0, SILL), (sx0, SILL)]
-    g.append(mesh_geom("shell_top", book.extrusion("shell_top", top, None, 1, ys0, ys1), "aluminum", 1))
     g.append(mesh_geom("shell_base", book.extrusion("shell_base", base, None, 1, ys0, ys1), "aluminum", 1))
     pillar, margin = 0.03, 0.015
     win_y = (ys0 + pillar, ys1 - pillar)
@@ -1104,15 +1110,21 @@ def chassis_xml(book: AssetBook, layout: Layout, panels: list[str]) -> str:
     back = rrect(sx0, sx1, sz0, sz1, rb, rt)
     g.append(mesh_geom("back_panel", book.extrusion("back_panel", back, None, 1, ys1, L.y1), "aluminum", 1))
 
-    led_half = 0.22
-    # The physical front fascia uses a broad white diffuser and a small blue
-    # status point. Both are visual-only and stay outside the shell outline.
-    g.append(rbox(book, "led_bar", (cx - led_half, f0 - 0.0012, 0.620), (cx + led_half, f0 + 0.002, 0.6265), "led_diffuser", 0.0025, 1))
-    g.append(cyl("visual_led_status_point", (cx + led_half - 0.018, f0 - 0.002, 0.623),
-                 (cx + led_half - 0.012, f0 - 0.002, 0.623), 0.0035, "led_blue", 1))
-    g.append(label(book, "logo", (cx - led_half + 0.072, f0 - 0.0004, 0.6475), (0.144, 0.0216), "logo", 1))
-    g.append(rbox(book, "door_handle", (cx - 0.22, f0 - 0.0015, -0.098), (cx + 0.22, f0 + 0.001, -0.077), "recess", 0.004, 1))
-    g.append(rbox(book, "door_handle_lip", (cx - 0.214, f0 - 0.0019, -0.0790), (cx + 0.214, f0 - 0.0010, -0.0776), "graphite", 0.0003, 1))
+    led_half = 0.228
+    for label_name, radius, face, material in (
+        ("visual_led_seal", 0.0052, f0 - 0.0006, "recess"),
+        ("led_bar", 0.0038, f0 - 0.0012, "led_diffuser"),
+    ):
+        profile = rrect(cx - led_half, cx + led_half, 0.624 - radius, 0.624 + radius,
+                        radius - 0.0001, radius - 0.0001, seg=6)
+        g.append(mesh_geom(label_name, book.extrusion(label_name, profile, None, 1, face, f0 + 0.001),
+                           material, 1))
+    g.append(label(book, "logo", (cx - led_half + 0.066, f0 - 0.0004, 0.643), (0.132, 0.0198), "logo", 1))
+    g.append(rbox(book, "door_handle", (cx - 0.22, f0 - 0.001, -0.098),
+                  (cx + 0.22, f0 + 0.001, -0.077), "recess", 0.001, 1))
+    for name, z, finish in (("lip", -0.079, "matte_black"), ("edge", -0.099, "graphite")):
+        g.append(rbox(book, "door_handle_" + name, (cx - 0.216, f0 - 0.005, z),
+                      (cx + 0.216, f0, z + 0.004), finish, 0.0015, 1))
 
     # A thin rubber gasket around the door pane gives the glass a physical
     # seating line when the camera is close to the front of the instrument.
@@ -1129,9 +1141,15 @@ def chassis_xml(book: AssetBook, layout: Layout, panels: list[str]) -> str:
     ))
 
     screen_x = L.x1 - 0.12
-    g.append(rbox(book, "touch_bezel", (screen_x - 0.095, L.y0 + 0.0008, SCREEN_Z - 0.062), (screen_x + 0.095, f0 + 0.002, SCREEN_Z + 0.062), "aluminum", 0.008, 1))
-    g.append(rbox(book, "touch_glass", (screen_x - 0.092, L.y0 + 0.0005, SCREEN_Z - 0.059),
-                  (screen_x + 0.092, L.y0 + 0.004, SCREEN_Z + 0.059), "piano_black", 0.0015, 1))
+    # Nested shells leave a narrow metallic rim around the black face.
+    for name, hw, hh, radius, near, far, finish in (
+        ("touch_case", 0.100, 0.067, 0.010, 0.006, 0.022, "matte_black"),
+        ("touch_bezel", 0.095, 0.063, 0.008, 0.002, 0.008, "chrome"),
+        ("touch_glass", 0.092, 0.060, 0.006, 0.0006, 0.003, "piano_black"),
+    ):
+        outline = rrect(-hw, hw, -hh, hh, radius, radius, seg=6)
+        housing = book.extrusion(name, outline, None, 1, near, far)
+        g.append(mesh_geom(name, housing, finish, 1, (screen_x, L.y0, SCREEN_Z)))
     # Seven-inch active LCD. Use the preview texture's 16:10 aspect ratio.
     diagonal = 7 * 25.4 * MM
     scale = diagonal / math.hypot(16, 10)
@@ -1146,6 +1164,11 @@ def chassis_xml(book: AssetBook, layout: Layout, panels: list[str]) -> str:
             g.append(cyl(f"handle_ring_{name}_{k}", a, (x_face + out * (s - 0.0006), y, -0.096), 0.0145, "graphite", 1))
             g.append(cyl(f"handle_cap_{name}_{k}", a, b, 0.0115, "chrome", 1))
         gasket_x0, gasket_x1 = sorted((x_face - out * 0.007, x_face + out * 0.001))
+        # The lower removable panel meets the upper one behind the runner.
+        joint_x = x_face - out * (0.014 - s)
+        g.append(rbox(book, f"visual_side_{name}_joint",
+                      (joint_x - 0.004, win_y[0], RAIL_Z_M - 0.068),
+                      (joint_x + 0.004, win_y[1], RAIL_Z_M - 0.065), "graphite", 0.0007, 1))
         g.extend((
             rbox(book, f"visual_side_{name}_gasket_front", (gasket_x0, win_y[0] - 0.005, win_z[0] - 0.005),
                  (gasket_x1, win_y[0] + 0.002, win_z[1] + 0.005), "rubber_gasket", 0.0015, 1),
@@ -1159,16 +1182,30 @@ def chassis_xml(book: AssetBook, layout: Layout, panels: list[str]) -> str:
         g.append(rbox(book, f"usb_port_{k}", (usb_x[0], ys1 - 0.019, z), (usb_x[1] + 0.0001, ys1 - 0.011, z + 0.012), "aluminum_dark", 0.001, 1))
 
     g.append(rbox(book, "liner_back", (L.ix0, L.iy1 - 0.004, 0.0), (L.ix1, L.iy1, L.iz1), "charcoal", 0.0015, 1))
-    g.append(rbox(book, "liner_top", (L.ix0, L.iy0, L.iz1 - 0.004), (L.ix1, L.iy1, L.iz1), "charcoal", 0.0015, 1))
+    liner = book.extrusion("liner_top", outside, opening, 2, L.iz1 - 0.004, L.iz1)
+    g.append(mesh_geom("liner_top", liner, "charcoal", 1))
+    for edge, z, finish in (("shadow", 0.250, "recess"), ("lip", 0.253, "graphite")):
+        g.append(rbox(book, "visual_back_" + edge, (L.ix0, L.iy1 - 0.008, z),
+                      (L.ix1, L.iy1 - 0.004, z + 0.003), finish, 0.0007, 1))
     for name, x in (("left", L.ix0 + 0.03), ("right", L.ix1 - 0.03)):
         g.append(rbox(book, f"led_ceiling_{name}", (x - 0.008, L.iy0 + 0.03, L.iz1 - 0.008), (x + 0.008, L.iy1 - 0.03, L.iz1 - 0.0035), "led_white", 0.0015, 1))
     for name, xa, xb in (("left", L.ix0, L.ix0 + 0.006), ("right", L.ix1 - 0.006, L.ix1)):
         g.append(rbox(book, f"rail_cover_{name}", (xa, L.iy0 + 0.004, RAIL_Z_M - 0.068), (xb, L.iy1 - 0.004, RAIL_Z_M + 0.068), "rail_cover", 0.002, 1))
     cam_x, cam_y, cam_z = post_l + 0.06, f1 + 0.004, TOP_FRAME - 0.022
+    g.append(rbox(book, "visual_camera_bracket", (cam_x - 0.015, cam_y + 0.007, cam_z - 0.008),
+                  (cam_x + 0.015, cam_y + 0.028, TOP_FRAME + 0.003), "matte_black", 0.003, 1))
     g.append(cyl("camera_body", (cam_x, cam_y, cam_z), (cam_x, cam_y + 0.026, cam_z), 0.011, "matte_black", 1))
     g.append(cyl("camera_lens", (cam_x, cam_y - 0.0015, cam_z), (cam_x, cam_y, cam_z), 0.0065, "lens", 1))
 
     for name, x in (("left", L.rail_x[0]), ("right", L.rail_x[1])):
+        inner = x + (0.012 if name == "left" else -0.012)
+        g.append(rbox(book, f"visual_rail_{name}_edge",
+                      (inner - 0.001, L.iy0 + 0.012, RAIL_Z_M - 0.027),
+                      (inner + 0.001, L.iy1 - 0.012, RAIL_Z_M - 0.024), "brushed_steel", 0.0006, 1))
+        for i, y in enumerate((L.iy0 + 0.012, L.iy1 - 0.012)):
+            g.append(rbox(book, f"visual_rail_{name}_stop_{i}",
+                          (x - 0.012, y - 0.004, RAIL_Z_M - 0.028),
+                          (x + 0.012, y + 0.004, RAIL_Z_M + 0.013), "satin_black", 0.002, 1))
         g.append(rbox(book, f"rail_{name}", (x - 0.006, L.iy0 + 0.01, RAIL_Z_M - 0.008), (x + 0.006, L.iy1 - 0.01, RAIL_Z_M + 0.008), "chrome", 0.003, 0))
         g.append(rbox(book, f"rail_{name}_mount", (x - 0.012, L.iy0 + 0.01, RAIL_Z_M - 0.03), (x + 0.012, L.iy1 - 0.01, RAIL_Z_M - 0.008), "graphite", 0.003, 0))
 
@@ -1187,9 +1224,16 @@ def chassis_xml(book: AssetBook, layout: Layout, panels: list[str]) -> str:
         f'size="{_v(*[(b - a) / 2 for a, b in zip(door_lo, door_hi)])}" material="glass" group="2"/>',
     ]
     for name, xa, xb in (("left", post_l + 0.008, post_l + 0.042), ("right", post_r - 0.042, post_r - 0.008)):
-        door.append(rbox(book, f"door_hinge_{name}", (xa, f1, TOP_FRAME - 0.03), (xb, f1 + 0.016, TOP_FRAME - 0.004), "matte_black", 0.003, 1))
-        door.append(cyl(f"visual_door_hinge_pin_{name}", (xa + 0.004, f1 + 0.018, TOP_FRAME - 0.022),
-                        (xb - 0.004, f1 + 0.018, TOP_FRAME - 0.022), 0.0032, "fastener", 1))
+        # The exposed hinge has a steel pin and three separate knuckles.
+        axis_y, axis_z = f0 + 0.001, TOP_FRAME - 0.006
+        door.append(rbox(book, f"door_hinge_{name}", (xa, f0 + 0.004, axis_z - 0.006),
+                         (xb, f0 + 0.012, axis_z + 0.006), "matte_black", 0.002, 1))
+        door.append(cyl(f"visual_door_hinge_pin_{name}", (xa, axis_y, axis_z),
+                        (xb, axis_y, axis_z), 0.0038, "fastener", 1))
+        for k in range(3):
+            start = xa + k * 0.011
+            door.append(cyl(f"visual_hinge_{name}_{k}", (start, axis_y, axis_z),
+                            (start + 0.010, axis_y, axis_z), 0.005, "satin_black", 1))
 
     windows = []
     for name, x in (("left", L.x0 + 0.014), ("right", L.x1 - 0.014)):
@@ -1220,7 +1264,7 @@ def bridge_geoms(book: AssetBook, layout: Layout) -> str:
     face = BEAM_DY[0]
     g = [
         rbox(book, "beam", (x0, BEAM_DY[0], z - h), (x1, BEAM_DY[1], z + h), "beam", 0.008, 0),
-        rbox(book, "beam_groove", (x0 + 0.02, face - 0.0008, z + h - 0.021), (x1 - 0.02, face + 0.002, z + h - 0.013), "graphite", 0.001, 0),
+        rbox(book, "beam_groove", (x0 + 0.02, face - 0.0008, z + h - 0.012), (x1 - 0.02, face + 0.002, z + h - 0.010), "aluminum_dark", 0.0006, 0),
         rbox(book, "beam_seam", (x0 + 0.02, face - 0.0005, z - h + 0.014), (x1 - 0.02, face + 0.002, z - h + 0.0155), "aluminum_dark", 0.0003, 0),
     ]
     for side, x in (("left", L.rail_x[0]), ("right", L.rail_x[1])):
