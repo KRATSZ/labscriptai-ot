@@ -38,10 +38,10 @@ Mounts, from NOTES.md: a Flex carries two pipettes (any mix of 1-channel and
 8-channel) or one 96-channel across both mounts, plus a gripper on the
 extension mount beside them. The scene builds one pipette per mount the
 protocol actually loads (``SceneSpec.tools``); an empty mount stays empty.
-Pipettes follow ``pipettes-hero``: black front with the drop logo
-and the volume label, silver sides, a long black ejector shaft on the
-1-channel. The 50 uL 1-channel from the hero photo is not mounted; it would
-take one of these two mounts. The 8-channel nozzle row runs along y (front
+Pipette proportions follow docs.opentrons.com/flex/images/pipette-components.png:
+two captive screws on the left edge, a long ejector on the single and a
+deeper skirt on the eight. Both share the same label height relative to
+the top of the case. The 8-channel nozzle row runs along y (front
 to back) because the labware JSON lays wells A..H of column 1 along y; the
 photos show the row head-on, so they do not settle the direction.
 
@@ -136,6 +136,12 @@ PIPETTE_8_HOUSING_DX = (-0.0305, 0.0195)
 PIPETTE_8_DY = (-0.079, MOUNT_Y - PIPETTE_8_DY_OFFSET)
 PIPETTE_H = 0.28
 PIPETTE_BOTTOM = 0.07
+# The skirt, finish and fasteners are visual estimates from the front view.
+# Do not move the A1 origin, seats or tool sites to line up the two prints.
+EIGHT_SKIRT_BOTTOM = 0.017
+EJECTOR_END = 0.011  # clears the 9.4–9.8 mm seat overlap in flex_scene
+FACE_INSET = 0.0016
+CASE_SCREW_Z = (0.241, 0.158)
 GRIPPER_W = 0.036
 # Half-distance between paddle inner faces, from ``jawWidth`` 60-92 mm.
 JAW_OPEN = 0.046
@@ -781,6 +787,10 @@ class AssetBook:
         key = f"lbl_{round(size[0] * 1e4)}_{round(size[1] * 1e4)}"
         return self._mesh(key, lambda p: write_label(p, *size))
 
+    def lathe(self, name: str, profile: list[tuple[float, float]]) -> str:
+        """Cache identical turned details across mounts and channels."""
+        return self._mesh(name, lambda p: write_lathe(p, profile))
+
     def texture(self, name: str, image: Image.Image, specular: float = 0.15, shininess: float = 0.2, emission: float = 0.0) -> str:
         image.save(self.folder / f"{name}.png")
         self._materials[name] = (
@@ -917,23 +927,29 @@ def _screen(title: str, labware_count: int) -> Image.Image:
     return img
 
 
-def _pipette_face(volume: str, channels: str) -> Image.Image:
-    """Front of a Flex pipette as in ``pipettes-hero``: drop logo near the top, label near the bottom."""
+def _pipette_face(volume: str, channels: str, eight: bool) -> Image.Image:
+    """Scale print in physical space so the longer case doesn't stretch the label."""
 
-    w, h = 168, 1092
-    img = Image.new("RGB", (w, h), SATIN_BLACK)
+    width = PIPETTE_8_HOUSING_DX if eight else PIPETTE_DX
+    height = PIPETTE_H + PIPETTE_BOTTOM - (EIGHT_SKIRT_BOTTOM if eight else PIPETTE_BOTTOM)
+    scale = 7000  # pixels per metre
+    w = round((width[1] - width[0] - 2 * FACE_INSET) * scale)
+    h = round((height - 0.003) * scale)
+    img = Image.new("RGB", (w, h), (25, 25, 26))
     draw = ImageDraw.Draw(img)
-    cx, cy, r = w / 2, 112, 38
-    grey = (92, 96, 102)
-    draw.ellipse((cx - r, cy - r, cx + r, cy + r), outline=grey, width=6)
-    draw.ellipse((cx - 13, cy - 2, cx + 13, cy + 24), fill=grey)
-    draw.polygon([(cx, cy - 24), (cx - 12, cy + 6), (cx + 12, cy + 6)], fill=grey)
-    for y in (h * 0.38, h * 0.62):
-        draw.ellipse((cx - 6, y - 6, cx + 6, y + 6), fill=(54, 57, 61))
-    draw.rounded_rectangle((14, h - 250, w - 14, h - 70), 10, fill=(30, 32, 35))
-    _text_center(draw, (cx, h - 214), "FLEX", _font(30, italic=True), (150, 156, 164))
-    _text_center(draw, (cx, h - 160), f"{volume} \u00b5L", _font(36, bold=True), (240, 242, 244))
-    _text_center(draw, (cx, h - 112), f"{channels}-Channel", _font(24), (170, 176, 182))
+    cx, cy, r = w // 2, 370, 99
+    grey = (57, 58, 59)
+    draw.arc((cx-r, cy-r, cx+r, cy+r), -80, 260, fill=grey, width=22)
+    draw.polygon([(cx, cy-58), (cx-36, cy-2), (cx+36, cy-2)], fill=grey)
+    draw.ellipse((cx-39, cy-20, cx+39, cy+58), fill=grey)
+    draw.pieslice((cx-30, cy-11, cx+30, cy+49), -35, 145, (25, 25, 26))
+    tag = 1716
+    draw.rounded_rectangle((cx-108, tag-106, cx+108, tag+108), 5, fill=(32, 33, 34))
+    _text_center(draw, (cx, tag-51), "FLEX", _font(46, italic=True), (83, 175, 213))
+    _text_center(draw, (cx, tag+4), f"{volume} \u00b5L", _font(47, bold=True), (236, 238, 240))
+    _text_center(draw, (cx, tag+53), f"{channels}-Channel", _font(29), (200, 202, 204))
+    draw.line((2, h-36, w-3, h-36), fill=(10, 11, 12), width=4)
+    draw.line((2, h-32, w-3, h-32), fill=(42, 43, 44), width=2)
     return img
 
 
@@ -1325,6 +1341,17 @@ def carriage_geoms(book: AssetBook, tools: tuple[str, ...] = ()) -> str:
         cx = x - 0.005
         g.append(rbox(book, f"empty_bay_{side}", (cx - 0.023, MOUNT_Y - 0.003, Z_PLATE_BOTTOM + 0.01),
                       (cx + 0.023, MOUNT_Y, HEAD_TOP - 0.01), "satin_black", 0.001, 0))
+        # In an unoccupied bay the dark mounting shoe and stepped guide rails are exposed.
+        shoe_y = MOUNT_Y - 0.006
+        g.append(rbox(book, f"mount_shoe_{side}", (cx - 0.012, shoe_y, z - 0.044),
+                      (cx + 0.012, MOUNT_Y - 0.002, z + 0.044), "graphite", 0.0015, 0))
+        g.append(rbox(book, f"mount_recess_{side}", (cx - 0.008, shoe_y - 0.0005, z - 0.022),
+                      (cx + 0.008, shoe_y, z + 0.022), "recess", 0.0002, 0))
+        for i, height in enumerate((z - 0.035, z + 0.035)):
+            g.append(cyl(f"mount_seat_{side}_{i}", (cx, shoe_y - 0.001, height),
+                         (cx, shoe_y, height), 0.0038, "brushed_steel", 0))
+            g.append(cyl(f"mount_bore_{side}_{i}", (cx, shoe_y - 0.0012, height),
+                         (cx, shoe_y - 0.001, height), 0.002, "recess", 0))
         for index, rail in enumerate((cx - 0.015, cx + 0.015)):
             g.append(rbox(book, f"guide_{side}_{index}", (rail - 0.002, MOUNT_Y - 0.005, Z_PLATE_BOTTOM + 0.022),
                           (rail + 0.002, MOUNT_Y - 0.003, HEAD_TOP - 0.022), "steel_dark", 0.0007, 0))
@@ -1337,26 +1364,41 @@ def carriage_geoms(book: AssetBook, tools: tuple[str, ...] = ()) -> str:
 def pipette_face_material(book: AssetBook, tool: str, volume: str, channels: str) -> str:
     """Front label texture for one mounted pipette (its volume and channel count), as a material name."""
 
-    return book.texture(f"label_{tool}", _pipette_face(volume, channels), specular=0.25, shininess=0.3)
+    eight = tool in ("pipette_8", "pipette_8_right")
+    return book.texture(f"label_{tool}", _pipette_face(volume, channels, eight), specular=0.14, shininess=0.12)
 
 
 def _pipette_xml(book: AssetBook, name: str, face: str, dy: tuple[float, float]) -> list[str]:
     """Asymmetric housing, dark trim, label, side seams and a vented top."""
 
-    left, right = PIPETTE_8_HOUSING_DX if dy == PIPETTE_8_DY else PIPETTE_DX
+    eight = dy == PIPETTE_8_DY
+    left, right = PIPETTE_8_HOUSING_DX if eight else PIPETTE_DX
+    bottom = EIGHT_SKIRT_BOTTOM if eight else PIPETTE_BOTTOM
     cx = (left + right) / 2
     top = PIPETTE_BOTTOM + PIPETTE_H
     front, back = dy
     lip = 0.0006
     parts = [
-        rbox(book, f"{name}_housing", (left, front + lip, PIPETTE_BOTTOM), (right, back, top), "aluminum", 0.004, 0),
-        label(book, f"{name}_face", (cx, front + lip / 2, (PIPETTE_BOTTOM + top) / 2),
-              (right - left - 0.004, PIPETTE_H - 0.003), face, 0),
+        rbox(book, f"{name}_housing", (left, front + lip, bottom), (right, back, top), "aluminum", 0.0018, 0),
+        label(book, f"{name}_face", (cx, front + lip / 2, (bottom + top) / 2),
+              (right - left - 2 * FACE_INSET, top - bottom - 0.003), face, 0),
         rbox(book, f"{name}_vent", (left + 0.004, front + 0.004, top - 0.001),
              (right - 0.004, back - 0.004, top + 0.0012), "graphite", 0.0008, 0),
-        rbox(book, f"{name}_foot", (left + 0.002, front + 0.002, PIPETTE_BOTTOM - 0.004),
-             (right - 0.002, back - 0.002, PIPETTE_BOTTOM + 0.001), "graphite", 0.0015, 0),
+        rbox(book, f"{name}_foot", (left + 0.002, front + 0.002, bottom - 0.002),
+             (right - 0.002, back - 0.002, bottom + 0.001), "satin_black", 0.001, 0),
     ]
+    # Flush bright edge returns and real recessed screw heads, visible at grazing angles.
+    for edge, x in enumerate((left + 0.0008, right - 0.0008)):
+        parts.append(rbox(book, f"{name}_edge_{edge}", (x - 0.0008, front, bottom + 0.0006),
+                          (x + 0.0008, front + 0.003, top - 0.0006), "brushed_steel", 0.0006, 0))
+    for i, z in enumerate(CASE_SCREW_Z):
+        x = left + 0.0064
+        for suffix, radius, depth, finish in (
+            ("seat", 0.00235, 0.00015, "rubber"), ("head", 0.00186, 0.00035, "fastener"),
+            ("socket", 0.00072, 0.00043, "recess"),
+        ):
+            parts.append(cyl(f"{name}_screw_{i}_{suffix}", (x, front - depth, z),
+                             (x, front + lip, z), radius, finish, 0))
     for i in range(7):
         y = front + 0.009 + i * 0.006
         parts.append(rbox(book, f"{name}_vent_slot_{i}", (left + 0.009, y, top + 0.001),
@@ -1406,22 +1448,47 @@ def _mounted_tip(prefix: str, x: float, y: float, tip: TipSpec) -> list[str]:
     return geoms
 
 
+def _nozzle(book: AssetBook, name: str, y: float) -> list[str]:
+    """Turned nose and dark seal, with the nozzle end still exactly at local z=0."""
+
+    profile = [
+        (0.0011, 0.0), (0.00225, 0.0), (0.0027, 0.0005), (0.0027, 0.003),
+        (0.0031, 0.00325), (0.0031, 0.004), (0.00285, 0.00415), (0.00285, 0.00545),
+        (0.00325, 0.0056), (0.0034, 0.006), (0.0034, EJECTOR_END + 0.0004),
+        (0.0011, EJECTOR_END + 0.0004), (0.0011, 0.0),
+    ]
+    return [
+        mesh_geom(name, book.lathe("flex_nozzle_nose", profile), "chrome", 0, (0., y, 0.)),
+        cyl(f"{name}_seal", (0., y, 0.0041), (0., y, 0.0055), 0.00338, "rubber", 0),
+    ]
+
+
+def _single_ejector(book: AssetBook, name: str, nozzle: str) -> list[str]:
+    """The black barrel is concentric with the nozzle, not the offset housing."""
+
+    profile = [
+        (0., EJECTOR_END), (0.00385, EJECTOR_END), (0.00445, EJECTOR_END + 0.0006),
+        (0.00445, 0.057), (0.0048, 0.058), (0.0048, 0.062), (0., 0.062),
+    ]
+    return [
+        mesh_geom(f"{name}_ejector", book.lathe("flex_single_barrel", profile), "satin_black", 0),
+        cyl(f"{name}_collar", (0., 0., 0.060), (0., 0., PIPETTE_BOTTOM - 0.001), 0.0075, "graphite", 0),
+        cyl(f"{name}_ferrule", (0., 0., 0.059), (0., 0., 0.060), 0.0058, "steel_dark", 0),
+        *_nozzle(book, nozzle, 0.),
+    ]
+
+
 def pipette_1000_body(book: AssetBook, tip: TipSpec | None = None, face: str = "label_1000") -> str:
     """Active pipette. Sits in ``head`` (joint ``z``); its origin is the nozzle end, the ``tip`` site.
 
-    With ``tip``, the red bead is left off (it would show through the tip) and
-    ``tip_end`` marks where a mounted tip ends.
+    With ``tip``, ``tip_end`` marks where a mounted tip ends.
     """
 
     g = _pipette_xml(book, "pipette_1000", face, PIPETTE_DY) + [
-        cyl("pipette_1000_ejector", (0.0, 0.0, 0.026), (0.0, 0.0, PIPETTE_BOTTOM - 0.003), 0.0046, "satin_black", 0),
-        cyl("pipette_1000_collar", (0.0, 0.0, PIPETTE_BOTTOM - 0.013), (0.0, 0.0, PIPETTE_BOTTOM - 0.003), 0.0075, "graphite", 0),
-        '<geom name="nozzle" type="cylinder" fromto="0 0 0 0 0 0.032" size="0.0034" material="chrome" group="0"/>',
+        *_single_ejector(book, "pipette_1000", "nozzle"),
         '<site name="tip" pos="0 0 0" size="0.004" group="4"/>',
     ]
-    if tip is None:
-        g.append('<geom name="tip_bead" type="sphere" pos="0 0 0.0028" size="0.0028" material="tip_marker" group="0"/>')
-    else:
+    if tip is not None:
         g += _mounted_tip("pipette_1000_tip", 0.0, 0.0, tip)
         g.append(f'<site name="tip_end" pos="{_v(0.0, 0.0, -tip.reach_mm * MM)}" size="0.0015" group="4"/>')
     return '<body name="pipette_1000" pos="0 0 0">\n          ' + "\n          ".join(g) + "\n        </body>"
@@ -1437,14 +1504,10 @@ def pipette_1000_left_body(book: AssetBook, z_range: str, tip: TipSpec | None = 
     tool = TOOL_BY_NAME["pipette_1000_left"]
     name = tool.body
     g = _pipette_xml(book, name, face, PIPETTE_DY) + [
-        cyl(f"{name}_ejector", (0.0, 0.0, 0.026), (0.0, 0.0, PIPETTE_BOTTOM - 0.003), 0.0046, "satin_black", 0),
-        cyl(f"{name}_collar", (0.0, 0.0, PIPETTE_BOTTOM - 0.013), (0.0, 0.0, PIPETTE_BOTTOM - 0.003), 0.0075, "graphite", 0),
-        f'<geom name="{name}_nozzle" type="cylinder" fromto="0 0 0 0 0 0.032" size="0.0034" material="chrome" group="0"/>',
+        *_single_ejector(book, name, f"{name}_nozzle"),
         f'<site name="{tool.site}" pos="0 0 0" size="0.004" group="4"/>',
     ]
-    if tip is None:
-        g.append(f'<geom name="{name}_bead" type="sphere" pos="0 0 0.0028" size="0.0028" material="tip_marker" group="0"/>')
-    else:
+    if tip is not None:
         g += _mounted_tip(f"{name}_tip", 0.0, 0.0, tip)
         g.append(f'<site name="{tool.site}_end" pos="{_v(0.0, 0.0, -tip.reach_mm * MM)}" size="0.0015" group="4"/>')
     return (
@@ -1468,11 +1531,12 @@ def _eight_channel_body(
     tool = TOOL_BY_NAME[tool_name]
     front = PIPETTE_8_DY[0]
     g = _pipette_xml(book, tool.body, face, PIPETTE_8_DY) + [
-        rbox(book, f"{nozzle_prefix}_block", (-0.0175, front + 0.002, 0.038), (0.0175, 0.006, PIPETTE_BOTTOM - 0.003), "graphite", 0.004, 0),
+        rbox(book, f"{nozzle_prefix}_block", (-0.010, front + 0.008, EJECTOR_END),
+             (0.010, 0.008, EIGHT_SKIRT_BOTTOM), "graphite", 0.001, 0),
     ]
     for k, row in enumerate(NOZZLE_ROWS):
         y = -NOZZLE_PITCH * k
-        g.append(f'<geom name="{nozzle_prefix}_nozzle_{row}" type="cylinder" fromto="0 {_f(y)} 0 0 {_f(y)} 0.04" size="0.0034" material="chrome" group="0"/>')
+        g.extend(_nozzle(book, f"{nozzle_prefix}_nozzle_{row}", y))
         g.append(f'<site name="{site_prefix}_{row}" pos="0 {_f(y)} 0" size="0.003" group="4"/>')
         if tip is not None:
             g += _mounted_tip(f"{nozzle_prefix}_tip_{row}", 0.0, y, tip)
@@ -1518,15 +1582,26 @@ def gripper_body(book: AssetBook, z_range: str, jaw_f_range: str, jaw_b_range: s
     corner += arc((yn + fillet, z_notch - fillet), fillet, 90, 180)[1:-1]
     side = w / 2
     g = [
-        rbox(book, "gripper_housing", (-side, front, z_notch), (side, back, top - 0.004), "white", 0.003, 0),
-        rbox(book, "gripper_lower", (-side, front, base_hi), (side, yn, z_notch + 0.004), "white", 0.003, 0),
+        # Continuous front skin. The shoulder turns into the mounting recess only at the rear.
+        rbox(book, "gripper_housing", (-side, front, base_hi + 0.0006), (side, yn, top - 0.003), "white", 0.002, 0),
+        rbox(book, "gripper_extension", (-side + 0.0002, yn - 0.003, z_notch),
+             (side - 0.0002, back, top - 0.003), "white", 0.002, 0),
         mesh_geom("gripper_fillet", book.extrusion("gripper_fillet", corner, None, 0, -side + 0.0008, side - 0.0008), "white", 0),
         rbox(book, "gripper_cap", (-side + 0.003, front + 0.003, top - 0.006), (side - 0.003, back - 0.003, top), "graphite", 0.002, 0),
-        rbox(book, "gripper_base", (-side - 0.001, front, base_lo), (side + 0.001, yn + 0.002, base_hi), "white", 0.004, 0),
-        rbox(book, "gripper_base_trim", (-side, yn + 0.002, base_lo + 0.004), (side, yn + 0.007, base_hi + 0.03), "satin_black", 0.001, 0),
+        rbox(book, "gripper_base", (-side, front, base_lo), (side, yn - 0.005, base_hi), "white", 0.0016, 0),
+        rbox(book, "gripper_base_seam", (-side + 0.0004, front + 0.0004, base_hi - 0.001),
+             (side - 0.0004, yn - 0.002, base_hi + 0.0015), "satin_black", 0.0006, 0),
+        rbox(book, "gripper_base_trim", (-side + 0.0004, yn - 0.005, base_lo + 0.002),
+             (side - 0.0004, yn - 0.003, base_hi), "satin_black", 0.0008, 0),
+        rbox(book, "gripper_base_rear", (-side, yn - 0.003, base_lo), (side, yn, base_hi + 0.003), "white", 0.001, 0),
         rbox(book, "gripper_jaw_guide", (-0.010, front, base_lo - 0.008), (0.010, JAW_FORWARD + JAW_OPEN + JAW_PAD, base_lo), "graphite", 0.0015, 0),
-        rbox(book, "gripper_pin_slot", (side + 0.0004, front + 0.020, 0.082), (side + 0.0016, front + 0.050, 0.096), "recess", 0.002, 0),
-        cyl("gripper_calibration_pin", (side + 0.0022, front + 0.025, 0.089), (side + 0.0022, front + 0.045, 0.089), 0.0026, "chrome", 0),
+        mesh_geom("gripper_pin_slot", book.extrusion("pin_slot",
+                  rrect(front + 0.022, front + 0.049, 0.081, 0.094, 0.005, 0.005),
+                  None, 0, side - 0.0005, side + 0.0003), "steel_dark", 0),
+        cyl("gripper_calibration_pin", (side + 0.001, front + 0.024, 0.0875),
+            (side + 0.001, front + 0.047, 0.0875), 0.0024, "chrome", 0),
+        cyl("gripper_pin_head", (side + 0.001, front + 0.025, 0.0875),
+            (side + 0.001, front + 0.029, 0.0875), 0.0036, "brushed_steel", 0),
     ]
     for k, z in enumerate((z_notch - 0.034, base_hi + 0.014)):
         g.append(cyl(f"gripper_screw_{k}", (side - 0.001, yn - 0.007, z), (side + 0.0008, yn - 0.007, z), 0.0022, "chrome", 0))
@@ -1535,15 +1610,23 @@ def gripper_body(book: AssetBook, z_range: str, jaw_f_range: str, jaw_b_range: s
     y0 = JAW_FORWARD
     for name, sign, jaw_range in (("front", -1, jaw_f_range), ("back", 1, jaw_b_range)):
         span = lambda a, b: tuple(sorted((y0 + sign * a, y0 + sign * b)))
-        bar = span(0.001, JAW_PAD)
-        pad = span(0.0, 0.0045)
-        slot = span(0.0042, 0.0050)
-        shoulder = span(-0.004, JAW_PAD)
+        # The black contact strips face each other. The outer face shows the
+        # jaw bar and its retaining screw. Never extend inside the jaw gap.
+        bar = span(0.0026, JAW_PAD)
+        pad = span(0.00035, 0.0032)
+        slot = span(0., 0.00065)
+        shoulder = span(-0.004, JAW_PAD + 0.0005)
         parts = [
             rbox(book, f"gripper_jaw_shoulder_{name}", (-0.012, shoulder[0], base_lo - 0.014), (0.012, shoulder[1], base_lo - 0.008), "graphite", 0.0015, 0),
-            rbox(book, f"gripper_jaw_bar_{name}", (-0.006, bar[0], 0.006), (0.006, bar[1], base_lo - 0.008), "satin_black", 0.0015, 0),
+            rbox(book, f"gripper_jaw_bar_{name}", (-0.007, bar[0], 0.002),
+                 (0.007, bar[1], base_lo - 0.008), "satin_black", 0.0008, 0),
             rbox(book, f"gripper_paddle_{name}", (-PADDLE_W / 2, pad[0], 0.0), (PADDLE_W / 2, pad[1], 0.008), "white", 0.0012, 0),
-            rbox(book, f"gripper_paddle_slot_{name}", (-0.008, slot[0], 0.0022), (0.008, slot[1], 0.0052), "recess", 0.0003, 0),
+            mesh_geom(f"gripper_paddle_slot_{name}", book.extrusion(f"paddle_strip_{name}",
+                      rrect(-0.009, 0.009, 0.001, 0.0036, 0.00125, 0.00125), None, 1, *slot), "rubber", 0),
+            cyl(f"gripper_paddle_screw_{name}", (0., y0 + sign * 0.0049, 0.005),
+                (0., y0 + sign * 0.00525, 0.005), 0.0015, "steel_dark", 0),
+            cyl(f"gripper_paddle_socket_{name}", (0., y0 + sign * 0.0052, 0.005),
+                (0., y0 + sign * 0.00535, 0.005), 0.0007, "recess", 0),
         ]
         jaws.append(
             f'<body name="gripper_jaw_{name}" pos="0 0 0">\n          '

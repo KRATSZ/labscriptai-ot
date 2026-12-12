@@ -60,18 +60,66 @@ class FlexAssembly(unittest.TestCase):
         np.testing.assert_allclose(xy("tip_8_A") - xy("tip"), [-54, 6], atol=1e-5)
         np.testing.assert_allclose(xy("tip_8_H") - xy("tip_8_A"), [0, -63], atol=1e-5)
 
+    @staticmethod
+    def mesh_mm(scene, name):
+        """Measure the exported geometry, including MuJoCo's mesh recentering."""
+        model, data = scene.model, scene.data
+        gid = model.geom(name).id
+        mesh = model.geom_dataid[gid]
+        if mesh < 0:
+            raise ValueError(f"{name} is not a mesh")
+        start = model.mesh_vertadr[mesh]
+        local = model.mesh_vert[start:start + model.mesh_vertnum[mesh]]
+        return (local @ data.geom_xmat[gid].reshape(3, 3).T + data.geom_xpos[gid]) * 1000
+
+    def test_nose_mesh_and_seal_follow_each_tool_site(self):
+        for preview, pairs in (
+            (self.staging, [("nozzle", "tip")] + [(f"pipette_8_nozzle_{r}", f"tip_8_{r}") for r in "ABCDEFGH"]),
+            (self.model, [("pipette_1000_left_nozzle", "tip_left")]),
+        ):
+            scene = preview.scene
+            for t in (0., preview.duration / 2, preview.duration):
+                scene.at(t)
+                for name, site in pairs:
+                    with self.subTest(name=name, t=t):
+                        xyz = scene.data.site(site).xpos * 1000
+                        nose = self.mesh_mm(scene, name) - xyz
+                        np.testing.assert_allclose(nose[:, :2].min(0) + nose[:, :2].max(0), 0, atol=0.001)
+                        self.assertAlmostEqual(nose[:, 2].min(), 0., delta=0.001)
+                        seal = scene.data.geom(name + "_seal").xpos * 1000 - xyz
+                        np.testing.assert_allclose(seal[:2], 0., atol=0.001)
+                        self.assertTrue(0 < seal[2] < nose[:, 2].max())
+        check_clearance(self.model.plan, self.model.scene)
+
+    def test_contact_strips_face_the_gap_at_each_jaw_pose(self):
+        scene = self.staging.scene
+        gaps = set()
+        for key in self.staging.plan.keys:
+            scene.at(key.t)
+            stops = []
+            for side, direction in (("front", -1), ("back", 1)):
+                strip = self.mesh_mm(scene, f"gripper_paddle_slot_{side}")[:, 1]
+                bar = self.mesh_mm(scene, f"gripper_jaw_bar_{side}")[:, 1]
+                self.assertLess((strip * direction).max(), (bar * direction).min())
+                stops.append(strip.max() if direction == -1 else strip.min())
+            gaps.add(round(stops[1] - stops[0], 3))
+        self.assertGreaterEqual(len(gaps), 2)
+        self.assertAlmostEqual(max(gaps), 92, delta=0.002)
+        self.assertGreaterEqual(min(gaps), 59.999)
+
+    def test_shoe_only_in_empty_bay(self):
+        for preview, empty in ((self.staging, set()), (self.model, {"right"})):
+            model = preview.scene.model
+            names = {model.geom(i).name for i in range(model.ngeom)}
+            for side in ("left", "right"):
+                self.assertEqual(f"mount_shoe_{side}" in names, side in empty)
+
     def test_staging_mesh_planes_and_seams(self):
         """Measure the actual meshes in the robot frame, including MuJoCo recentering."""
         scene = self.staging.scene
         scene.at(0)
-        model, data = scene.model, scene.data
-
         def vertices(name):
-            gid = model.geom(name).id
-            mesh = model.geom_dataid[gid]
-            start = model.mesh_vertadr[mesh]
-            local = model.mesh_vert[start:start + model.mesh_vertnum[mesh]]
-            return (local @ data.geom_xmat[gid].reshape(3, 3).T + data.geom_xpos[gid]) * 1000
+            return self.mesh_mm(scene, name)
 
         for row in ("C", "D"):
             base = vertices(f"slot_{row}3")
