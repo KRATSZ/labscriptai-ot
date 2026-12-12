@@ -9,7 +9,9 @@ import { captureProcess, executeCaptured, readBoundedCapture } from "../lib/proc
 
 function environment(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "OT 中文 spaces "));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Windows can still have pending file deletions after the descendant exits.
+  // Retry only the test directory removal. Persistent failures still fail the hook.
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   return { root, options: {env: {...process.env, TEMP: root, TMPDIR: root}, timeout: 3000} };
 }
 
