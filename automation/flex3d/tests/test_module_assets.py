@@ -62,13 +62,42 @@ class ModuleAssets(unittest.TestCase):
         self.scene.at(step.t0)
         self.assertGreater(self.model.geom_rgba[gid, 3], .9)
 
+    def test_magnetic_block_has_96_open_metal_rings_below_the_seat(self):
+        folder, pack = load_pack()
+        block = pack['magneticBlockV1']
+        part = next(p for p in block['parts'] if p['name'] == 'base_steel')
+        lines = (folder / part['file']).read_text().splitlines()
+        vertices = np.array([line.split()[1:] for line in lines if line.startswith('v ')], dtype=float)
+        self.assertLessEqual(vertices[:, 2].max(), block['interface_origin_mm'][2])
+        top = vertices[vertices[:, 2] > 37.9, :2]
+        for x in 18.5 + 9 * np.arange(12):
+            for y in 15.5 + 9 * np.arange(8):
+                r = np.linalg.norm(top - [x, y], axis=1)
+                self.assertGreater(r.min(), 1)
+                self.assertGreaterEqual(np.count_nonzero(r < 2.5), 16)
+                self.assertGreaterEqual(np.count_nonzero((r > 3.5) & (r < 4.5)), 16)
+
+    def test_silver_hinge_cover_moves_with_the_red_pad(self):
+        step = next(s for s in self.plan.steps if s.kind == 'thermocycler/closeLid')
+        cover = self.model.geom('mod1_visual_lid_hinge_cover').id
+        heated_pad = self.model.geom('mod1_visual_lid_heated_pad').id
+        lid = self.model.body('mod1_detail_lid').id
+        self.assertEqual(self.model.geom_bodyid[cover], lid)
+        self.assertEqual(self.model.geom_bodyid[heated_pad], lid)
+        self.scene.at(step.t0)
+        open_cover = self.scene.data.geom_xpos[cover].copy()
+        self.assertLess(open_cover[2], self.scene.data.geom_xpos[heated_pad, 2])
+        self.scene.at(step.t1)
+        self.assertLess(self.scene.data.geom_xpos[cover, 2], open_cover[2])
+
     def test_latches_move_separately_and_reader_lid_is_not_hinged(self):
         step = next(s for s in self.plan.steps if s.kind == 'heaterShaker/openLabwareLatch')
         ids = [mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f'mod2_detail_{n}')
                for n in ('latch_front', 'latch_back')]
         self.scene.at(step.t0); start=self.model.body_pos[ids].copy()
         self.scene.at(step.t1); end=self.model.body_pos[ids].copy()
-        np.testing.assert_allclose(end-start, [[0,-.007,0],[0,.007,0]], atol=1e-9)
+        np.testing.assert_allclose(end-start, [[-.007,0,0],[.007,0,0]], atol=1e-9)
+        self.assertEqual(self.model.geom('mod2_visual_platform_thermal_coating').type[0], mujoco.mjtGeom.mjGEOM_MESH)
         reader = next(s for s in self.plan.steps if s.kind == 'absorbanceReader/openLid')
         bid=mujoco.mj_name2id(self.model,mujoco.mjtObj.mjOBJ_BODY,'mod5_detail_lid')
         self.scene.at(reader.t0); a=self.model.body_pos[bid].copy()
@@ -80,6 +109,11 @@ class ModuleAssets(unittest.TestCase):
         payload=json.loads(write_view(self.plan,self.scene,self.folder).read_text())
         self.assertGreater(len(payload['meshes']),30)
         self.assertGreaterEqual(len(payload['moving']),4)
+        cover = next(g for g in payload['geoms'] if g['name'] == 'mod1_visual_lid_hinge_cover')
+        self.assertEqual(cover['body_name'], 'mod1_detail_lid')
+        self.assertIn(cover['body'], payload['moving'])
+        self.assertEqual(cover['material'], 'brushed_steel')
+        self.assertGreater(cover['metalness'], 0.5)
         proxies={i for i in range(self.model.ngeom) if self.model.geom_group[i]==5}
         self.assertFalse(proxies & {g['gid'] for g in payload['geoms']})
 

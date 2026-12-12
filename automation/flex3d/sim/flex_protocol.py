@@ -31,7 +31,7 @@ import copy
 import json
 import math
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'figures'))
@@ -57,6 +57,7 @@ from sim.flex_scene import (
     labware_from_definition,
     load_module,
     robot_m,
+    tip_family_for_load_name,
 )
 
 PIPETTE_TOOLS = {
@@ -308,6 +309,30 @@ def _waste_chutes(deck_raw: dict) -> tuple[dict[str, TrashBin], dict[str, WasteC
     return slots, bodies
 
 
+def _staging_deck(deck: Deck, definition: dict, commands: list) -> Deck:
+    """Derive only the fourth-column shelves evidenced by a load or move.
+
+    A caller can reuse the same standard deck for unrelated analyses.
+    """
+    referenced = set()
+    for cmd in commands:
+        kind = cmd["commandType"]
+        if kind in ("loadLabware", "moveLabware"):
+            loc = cmd["params"].get("location" if kind == "loadLabware" else "newLocation")
+            if isinstance(loc, dict):
+                referenced.add(loc.get("addressableAreaName") or loc.get("slotName"))
+    areas = {a["id"]: a for a in definition["locations"]["addressableAreas"] if a["areaType"] == "stagingSlot"}
+    slots = {name: pos for name, pos in deck.slots.items() if name not in areas}
+    cutouts = {c["id"]: c["position"] for c in definition["locations"]["cutouts"]}
+    fixture = next(f for f in definition["cutoutFixtures"] if f["id"] == "stagingAreaRightSlot")
+    for cutout, names in fixture["providesAddressableAreas"].items():
+        for name in names:
+            if name in referenced and name in areas:
+                offset = areas[name]["offsetFromCutoutFixture"]
+                slots[name] = tuple(a + b for a, b in zip(cutouts[cutout], offset))
+    return replace(deck, slots=slots)
+
+
 def load_analysis(path: Path, deck: Deck) -> ProtocolRun:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if raw.get("errors"):
@@ -316,6 +341,7 @@ def load_analysis(path: Path, deck: Deck) -> ProtocolRun:
     if raw.get("robotType") not in (None, "OT-3 Standard"):
         raise ProtocolError(f"robotType is {raw.get('robotType')}, not a Flex")
     deck_raw = json.loads(DECK_PATH.read_text(encoding="utf-8"))
+    deck = _staging_deck(deck, deck_raw, raw["commands"])
     bins = _trash_bins(deck_raw)
     chute_slots, chute_bodies = _waste_chutes(deck_raw)
 
@@ -334,7 +360,7 @@ def load_analysis(path: Path, deck: Deck) -> ProtocolRun:
         kind, ref = _location(location, what)
         if kind == "slot":
             if ref not in deck.slots:
-                raise ProtocolError(f"{what}: slot {ref} is not one of the twelve deck slots")
+                raise ProtocolError(f"{what}: slot {ref} is not a supported Flex deck position")
             return (kind, ref), ref
         if kind == "module":
             mod = modules[ref]
@@ -385,7 +411,12 @@ def load_analysis(path: Path, deck: Deck) -> ProtocolRun:
         elif kind == "pickUpTip":
             pip = pipettes[params["pipetteId"]]
             rack = labware[params["labwareId"]].labware
-            dims = TipDims(float(result["tipLength"]), rack.tip_length, float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius))
+            dims = TipDims(
+                float(result["tipLength"]),
+                rack.tip_length,
+                float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius),
+                tip_family_for_load_name(rack.load_name),
+            )
             if pip.tip is None:
                 pip.tip = dims
             if dims not in pip.tip_types:
@@ -410,6 +441,11 @@ def load_analysis(path: Path, deck: Deck) -> ProtocolRun:
     # The deck definition lists possible fixtures, not installed ones. Drawing
     # its optional chute unconditionally overlaps a trash bin or labware in D3.
     chute = next(iter(chute_bodies.values()), None) if chutes else None
+    exclusive = {m.slot for m in modules.values() if m.model != "magneticBlockV1"}
+    exclusive.update(b.name.removeprefix("movableTrash") for b in trash.values())
+    for name in deck.slots:
+        if name.endswith("4") and name[0] + "3" in exclusive:
+            raise ProtocolError(f"staging slot {name} conflicts with the fixture at {name[0]}3")
     run = ProtocolRun(path, title, labware, pipettes, liquids, raw["commands"], trash, moved, deck, modules=modules, chutes=chutes, chute=chute, annotations=annotations)
     _settle(run)
     return run
@@ -439,7 +475,7 @@ def _settle(run: ProtocolRun) -> None:
         lw = run.labware[params["labwareId"]]
         kind, ref = _location(params["newLocation"], f"moveLabware {lw.name}")
         if kind == "slot" and ref not in run.deck.slots:
-            raise ProtocolError(f"moveLabware {lw.name}: slot {ref} is not one of the twelve deck slots")
+            raise ProtocolError(f"moveLabware {lw.name}: slot {ref} is not a supported Flex deck position")
         dest = (kind, ref if kind == "slot" else (run.modules[ref].key if kind == "module" else run.labware[ref].key))
         carried.update([lw.key, *riders(lw.key)])
         parent[lw.key] = dest
@@ -857,6 +893,9 @@ class Planner:
     def _arrive_at_well(self, index: int, params, result, with_tip: bool) -> tuple[str, int]:
         pip = self._pipette_cmd(params)
         lw = self.run.labware[params["labwareId"]]
+        slot = self.base_slot(lw.key, self.state)
+        if slot.endswith("4"):
+            raise ProtocolError(f"{lw.name}: pipettes cannot reach staging slot {slot}")
         pos = tuple(float(result["position"][a]) for a in "xyz")
         centered = self._centered(pip.tool, lw.id)
         site = self._critical_to_site(pip.tool, pos, centered, with_tip)
@@ -907,8 +946,12 @@ class Planner:
     def _pick_up(self, index: int, params, result) -> None:
         tool, _ = self._arrive_at_well(index, params, result, with_tip=False)
         rack = self.run.labware[params["labwareId"]].labware
-        tip = TipDims(float(result["tipLength"]), rack.tip_length,
-                      float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius))
+        tip = TipDims(
+            float(result["tipLength"]),
+            rack.tip_length,
+            float(result.get("tipDiameter") or 2 * rack.wells["A1"].radius),
+            tip_family_for_load_name(rack.load_name),
+        )
         overlap = tip.length_mm - tip.reach_mm
         site = self._site_mm(self.q, tool)
         state = self.state.copy()
@@ -1228,6 +1271,7 @@ def scene_spec(plan_: Plan) -> SceneSpec:
         trash=[b for n, b in run.trash.items() if n not in run.chutes],
         chute=run.chute,
         modules=list(run.modules.values()),
+        staging={name: pos for name, pos in run.deck.slots.items() if name.endswith("4")},
         liquid_wells=set(plan_.liquid_wells),
         tips=tips,
         tip_types={p.tool: tuple(p.tip_types) for p in run.pipettes.values()},

@@ -10,7 +10,8 @@ view.json schema_version=1 (additive fields are allowed):
   uv=optional flat pairs. textures[].file is relative to the model's assets route.
 - geoms: gid is a MuJoCo geometry ID (not its array index), body is a body ID;
   pos/quat are body-local, quaternion is [w,x,y,z], rgba is [r,g,b,a].
-  optional roughness/metalness are unitless browser material properties.
+  name/body_name identify the part and parent in this export; material identifies the finish.
+  Optional roughness/metalness are unitless material properties.
   size follows MuJoCo: box=half extents, cylinder=[radius,half-height,0],
   sphere=[radius,0,0]. mesh/tex index the corresponding shared arrays or are null.
 - home: string body IDs -> [world x,y,z, row-major 3x3 rotation] (12 numbers).
@@ -140,15 +141,21 @@ def write_view(plan, scene, folder: Path, *, camera_pose=None, timed_geoms=False
                 mesh_index = used[src] = len(meshes) - 1
         matid = int(model.geom_matid[gid])
         rgba = model.mat_rgba[matid] if matid >= 0 else bind_rgba[gid]
+        # MuJoCo lets an explicitly coloured geom override its base material.
+        # Preserve e.g. a translucent seated tip's alpha and hidden variants.
+        if not timed_geoms and not np.array_equal(bind_rgba[gid], [0.5, 0.5, 0.5, 1.0]):
+            rgba = bind_rgba[gid]
         geoms.append(
             {
                 "body": int(model.geom_bodyid[gid]),
                 "gid": gid,
+                "name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, gid) or "",
+                "body_name": mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, int(model.geom_bodyid[gid])) or "",
                 "group": int(model.geom_group[gid]),
                 "type": kind,
                 "mesh": mesh_index,
                 "size": _nums(bind_size[gid]),
-                "pos": _nums(bind_pos[gid]),
+                "pos": _nums(bind_pos[gid], 6),
                 "quat": _nums(model.geom_quat[gid]),
                 "rgba": _nums(rgba, 3),
                 "tex": _texture_index(model, matid, textures),
@@ -156,8 +163,12 @@ def write_view(plan, scene, folder: Path, *, camera_pose=None, timed_geoms=False
             }
         )
         material = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_MATERIAL, matid) if matid >= 0 else ""
+        geoms[-1]["material"] = material or ""
         geoms[-1]["roughness"] = round(max(0.28, 1 - float(model.mat_shininess[matid]) ** 0.5), 3) if matid >= 0 else 0.6
         geoms[-1]["metalness"] = 0.25 if material in {"aluminum", "aluminum_dark", "chrome"} else 0.0
+        if matid >= 0 and model.mat_metallic[matid] > 0:
+            geoms[-1]["metalness"] = round(float(model.mat_metallic[matid]), 3)
+            geoms[-1]["roughness"] = round(float(model.mat_roughness[matid]), 3)
 
     frames = []
     for key, (xpos, xmat, pos, size, rgba, quat) in zip(plan.keys, shots):
@@ -165,7 +176,7 @@ def write_view(plan, scene, folder: Path, *, camera_pose=None, timed_geoms=False
             {
                 "t": round(float(key.t), 4),
                 "bodies": {
-                str(body): _nums(np.concatenate([xpos[body], np.asarray(xmat[body]).reshape(-1)]))
+                str(body): _nums(np.concatenate([xpos[body], np.asarray(xmat[body]).reshape(-1)]), 6)
                 for body in moving
             },
                 "dyn": [
@@ -198,7 +209,7 @@ def write_view(plan, scene, folder: Path, *, camera_pose=None, timed_geoms=False
         "geoms": geoms,
         "frames": frames,
         "home": {
-            str(body): _nums(np.concatenate([x0[body], np.asarray(m0[body]).reshape(-1)]))
+            str(body): _nums(np.concatenate([x0[body], np.asarray(m0[body]).reshape(-1)]), 6)
             for body in range(model.nbody)
         },
     }

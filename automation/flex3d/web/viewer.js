@@ -95,6 +95,8 @@ let detailed = true;
 let broken = null;
 let t = 0;
 let playing = false;
+let needsRender = true;
+function invalidate() { needsRender = true; }
 let lastNow = 0;
 const bodyMatrix = new Map();
 const dynObjects = [];
@@ -279,6 +281,7 @@ function bodyMatrixFrom(twelve) {
 }
 
 function applyFrame(frame) {
+  invalidate();
   for (const [id, twelve] of Object.entries(frame.bodies)) {
     const holder = bodyMatrix.get(Number(id));
     if (holder) holder.matrix.copy(bodyMatrixFrom(twelve));
@@ -370,6 +373,43 @@ function followTime() {
   poseAt(t);
 }
 
+// Long softbox reflections make bevels, glass and brushed metal legible as the
+// operator orbits the enclosure. The emitters only appear in reflections.
+function lightFlexStudio(renderer, scene) {
+  const studio = new THREE.Scene();
+  studio.background = new THREE.Color(0x858a91);
+  for (const [position, size, tint, strength] of [
+    [[-3, -2, 4], [4.5, 1.4], 0xfff2df, 4],
+    [[-0.6, -4, 1.2], [4.8, 0.65], 0xfff2dd, 3.5],
+    [[-1.2, -3, -0.75], [3.2, 0.55], 0xf2eee8, 1.9],
+    [[3, 1, 2], [1.3, 3.6], 0xe1efff, 3],
+    [[0, 3, 3], [4, 1], 0xfff8ef, 2],
+  ]) {
+    const lamp = new THREE.Mesh(new THREE.PlaneGeometry(...size), new THREE.MeshBasicMaterial({
+      color: new THREE.Color(tint).multiplyScalar(strength), toneMapped: false,
+    }));
+    lamp.position.set(...position);
+    lamp.lookAt(0, 0, 0);
+    studio.add(lamp);
+  }
+  const generator = new THREE.PMREMGenerator(renderer);
+  scene.environment = generator.fromScene(studio, 0.035).texture;
+  generator.dispose();
+  for (const lamp of studio.children) {
+    lamp.geometry.dispose();
+    lamp.material.dispose();
+  }
+  // Approximate the light inside the enclosure even when the roof blocks
+  // the studio key. Local falloff also gives the flat deck some depth.
+  for (const x of [-0.23, 0.33]) {
+    const light = new THREE.PointLight(0xf1f7ff, 0.115, 1.05, 2);
+    light.position.set(x, 0.04, 0.565);
+    scene.add(light);
+  }
+  scene.environmentIntensity = 0.76;
+  scene.background.setHex(0xe3e6e8);
+}
+
 function mount(payload) {
   if (payload.schema_version != null && payload.schema_version !== 1) throw new Error("Unsupported 3D scene format. Update the plugin and reopen the preview.");
   view = payload;
@@ -388,8 +428,11 @@ function mount(payload) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.copy(target);
   controls.enableDamping = true;
-  scene.add(new THREE.AmbientLight(0xffffff, 1.4));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+  controls.addEventListener("change", invalidate);
+  const isFlex = info.robot_type === "OT-3 Standard";
+  if (isFlex) lightFlexStudio(renderer, scene);
+  scene.add(new THREE.AmbientLight(0xffffff, isFlex ? 0.23 : 1.4));
+  const sun = new THREE.DirectionalLight(isFlex ? 0xfff5e9 : 0xffffff, isFlex ? 1.55 : 2.0);
   sun.position.set(1, -1.2, 2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -399,7 +442,7 @@ function mount(payload) {
   sun.shadow.radius = 3;
   scene.add(sun);
   const maps = (payload.textures || []).map((item) => {
-    const map = new THREE.TextureLoader().load(`/flex3d/${key}/assets/${item.file}`);
+    const map = new THREE.TextureLoader().load(`/flex3d/${key}/assets/${item.file}`, invalidate);
     map.colorSpace = THREE.SRGBColorSpace;
     if (item.file !== "deck.png") {
       map.wrapT = THREE.RepeatWrapping;
@@ -417,38 +460,116 @@ function mount(payload) {
     scene.add(holder);
   }
   const dynIndex = new Map(payload.dynamic.map((gid, index) => [gid, index]));
+  const geometryCache = new Map();
+  const materialCache = new Map();
+  const batches = new Map();
   for (const geom of payload.geoms) {
     const holder = bodyMatrix.get(geom.body);
     if (!holder || geom.rgba[3] <= 0.01 && !dynIndex.has(geom.gid)) continue;
     const map = geom.tex == null ? null : maps[geom.tex];
-    const material = new THREE.MeshStandardMaterial({
-      color: new THREE.Color().setRGB(geom.rgba[0], geom.rgba[1], geom.rgba[2], THREE.SRGBColorSpace),
-      map,
-      emissive: new THREE.Color(geom.emission > 0.05 ? 0xffffff : 0x000000),
-      emissiveMap: geom.emission > 0.05 ? map : null,
-      emissiveIntensity: geom.emission || 0,
-      opacity: geom.rgba[3],
-      transparent: geom.rgba[3] < 0.99,
-      depthWrite: geom.rgba[3] > 0.9,
-      roughness: geom.roughness ?? (geom.rgba[3] < 0.5 ? 0.05 : 0.55),
-      metalness: geom.metalness ?? 0.04,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(geometry(geom, payload.meshes), material);
+    const dynamic = dynIndex.has(geom.gid);
+    const glass = isFlex && geom.group === 2;
+    // These meshes already have separate outer and inner walls and an open rim.
+    const clip = isFlex && ["clip_blue", "clip_clear"].includes(geom.material);
+    const mouldedShell = isFlex && (clip || geom.material === "plate_clear_pp" ||
+      ["labware_pe_tip", "labware_official_tip", "labware_official_filter_tip"].includes(geom.material));
+    const materialKey = JSON.stringify([geom.rgba, geom.tex, geom.emission, geom.roughness, geom.metalness, glass, mouldedShell]);
+    let material = dynamic ? null : materialCache.get(materialKey);
+    if (!material) {
+      const Surface = glass ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+      material = new Surface({
+        color: new THREE.Color().setRGB(geom.rgba[0], geom.rgba[1], geom.rgba[2], THREE.SRGBColorSpace),
+        map,
+        emissive: new THREE.Color(geom.emission > 0.05 ? 0xffffff : 0x000000),
+        emissiveMap: geom.emission > 0.05 ? map : null,
+        emissiveIntensity: geom.emission || 0,
+        opacity: geom.rgba[3],
+        transparent: geom.rgba[3] < 0.99,
+        depthWrite: geom.rgba[3] > 0.9,
+        roughness: geom.roughness ?? (geom.rgba[3] < 0.5 ? 0.05 : 0.55),
+        metalness: geom.metalness ?? 0.04,
+        side: mouldedShell ? THREE.FrontSide : THREE.DoubleSide,
+      });
+      if (mouldedShell) {
+        // Retain the tint and opacity of each part face-on. At a grazing
+        // angle a moulded rim catches a narrow, brighter reflection.
+        material.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+            float edge = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+            diffuseColor.a = mix(diffuseColor.a, 1.0, edge * 0.55);
+            outgoingLight += vec3(0.34 * edge);
+            #include <opaque_fragment>
+          `);
+        };
+      }
+      if (glass) {
+        // A pane is a closed box. Shade just the near surface because the
+        // reflection below already accounts for both interfaces.
+        material.side = THREE.FrontSide;
+        material.roughness = 0.07;
+        material.clearcoat = 1;
+        material.clearcoatRoughness = 0.045;
+        material.forceSinglePass = true;
+        // Approximate two air/glass interfaces without a full-screen transmission pass.
+        material.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+            float facing = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+            float fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
+            diffuseColor.a = opacity + (1.0 - opacity) * 2.0 * fresnel / (1.0 + fresnel);
+            outgoingLight = (2.0 * totalSpecular + opacity * diffuseColor.rgb * 0.18) / max(diffuseColor.a, 0.001);
+            #include <opaque_fragment>
+          `);
+        };
+      }
+      if (!dynamic) materialCache.set(materialKey, material);
+    }
+    const shapeKey = geom.mesh != null ? `mesh:${geom.mesh}` : `${geom.type}:${geom.size}`;
+    let shape = geometryCache.get(shapeKey);
+    if (!shape) {
+      shape = geometry(geom, payload.meshes);
+      geometryCache.set(shapeKey, shape);
+    }
+    const mesh = new THREE.Mesh(shape, material);
+    mesh.name = geom.name || "";
     mesh.position.set(...geom.pos);
     quat(mesh, geom.quat);
     mesh.userData.kind = geom.type;
     mesh.userData.base = geom.size.slice();
     mesh.userData.sceneGroup = geom.group || 0;
-    mesh.castShadow = geom.rgba[3] > 0.95 && mesh.userData.sceneGroup === 0;
+    mesh.castShadow = geom.rgba[3] > 0.95 && (isFlex || mesh.userData.sceneGroup === 0);
     mesh.receiveShadow = geom.rgba[3] > 0.95;
-    if (mesh.userData.sceneGroup === 0 && geom.type === "box" && geom.rgba[3] > 0.95) {
+    if (!isFlex && mesh.userData.sceneGroup === 0 && geom.type === "box" && geom.rgba[3] > 0.95) {
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 35),
         new THREE.LineBasicMaterial({ color: 0x24313b, transparent: true, opacity: 0.12 })));
     }
-    holder.add(mesh);
+    // The small guides of one colour do not overlap on the deck. Other
+    // transparent parts still need per-object sorting, and dynamic tips
+    // need individual visibility changes at each pickup.
+    if (isFlex && !dynamic && (!material.transparent || clip) && !geom.group) {
+      const key = `${geom.body}:${shape.uuid}:${material.uuid}`;
+      if (!batches.has(key)) batches.set(key, { holder, meshes: [] });
+      batches.get(key).meshes.push(mesh);
+    } else {
+      holder.add(mesh);
+    }
     if (dynIndex.has(geom.gid)) dynObjects[dynIndex.get(geom.gid)] = mesh;
     mesh.visible = geom.rgba[3] > 0.02;
+  }
+  for (const { holder, meshes } of batches.values()) {
+    const [first] = meshes;
+    if (meshes.length === 1) {
+      holder.add(first);
+      continue;
+    }
+    const instances = new THREE.InstancedMesh(first.geometry, first.material, meshes.length);
+    instances.userData = { ...first.userData, geomNames: meshes.map(mesh => mesh.name) };
+    instances.castShadow = first.castShadow;
+    instances.receiveShadow = first.receiveShadow;
+    meshes.forEach((mesh, index) => {
+      mesh.updateMatrix();
+      instances.setMatrixAt(index, mesh.matrix);
+    });
+    holder.add(instances);
   }
   const fit = new THREE.Box3();
   scene.traverse((obj) => {
@@ -456,11 +577,32 @@ function mount(payload) {
   });
   const center = fit.getCenter(new THREE.Vector3());
   const radius = fit.isEmpty() ? 1 : fit.getSize(new THREE.Vector3()).length() * 0.55;
+  if (isFlex && !fit.isEmpty()) {
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20),
+      new THREE.ShadowMaterial({ opacity: 0.22, depthWrite: false }));
+    floor.position.set(center.x, center.y, fit.min.z - 0.001);
+    floor.receiveShadow = true;
+    floor.userData.sceneGroup = 1;
+    scene.add(floor);
+  }
+  // In perspective the nearest bottom corner projects much farther from
+  // the centre than the far edge of the roof. Keep both in the reset view.
+  const machineOffset = isFlex ? new THREE.Vector3(1, -2.05, 0.72) : new THREE.Vector3(0.75, -1.55, 0.55);
   const machinePose = {
-    position: center.clone().add(new THREE.Vector3(radius * 0.75, -radius * 1.55, radius * 0.55)).toArray(),
-    target: [center.x, center.y - radius * 0.08, center.z], fov: 38,
+    position: center.clone().addScaledVector(machineOffset, radius).toArray(),
+    target: [center.x, center.y - radius * 0.08, center.z - (isFlex ? radius * 0.105 : 0)], fov: 38,
   };
+  function fitWidth() {
+    // Leave room for the full front edge (including raised staging slots)
+    // when the step list makes the canvas narrower. Preserve orbit and pan.
+    if (isFlex) {
+      const deck = document.getElementById("view").value === "deck";
+      camera.zoom = Math.min(1, camera.aspect / (deck ? 1.6 : 1.18));
+    }
+    camera.updateProjectionMatrix();
+  }
   function resetView() {
+    invalidate();
     const mode = document.getElementById("view").value;
     const pose = mode === "deck" ? payload.cameras?.deck || machinePose : machinePose;
     camera.position.set(...pose.position);
@@ -471,7 +613,7 @@ function mount(payload) {
     scene.traverse((obj) => {
       if (obj.isMesh && obj.userData.sceneGroup > 0) obj.visible = mode === "machine";
     });
-    camera.updateProjectionMatrix();
+    fitWidth();
     controls.update();
   }
   document.getElementById("view").addEventListener("change", resetView);
@@ -479,11 +621,12 @@ function mount(payload) {
   resetView();
 
   function resize() {
+    invalidate();
     const width = stage.clientWidth || 800;
     const height = stage.clientHeight || 640;
     renderer.setSize(width, height, false);
     camera.aspect = width / Math.max(height, 1);
-    camera.updateProjectionMatrix();
+    fitWidth();
   }
   resize();
   window.addEventListener("resize", resize);
@@ -503,7 +646,10 @@ function mount(payload) {
         }
       }
       controls.update();
-      renderer.render(scene, camera);
+      if (!isFlex || needsRender) {
+        renderer.render(scene, camera);
+        needsRender = false;
+      }
     } catch (error) {
       window.__flexError = String(error && error.stack || error);
       playing = false;

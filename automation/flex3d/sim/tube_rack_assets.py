@@ -21,8 +21,8 @@ def _positive(name: str, value) -> float:
     return number
 
 
-def _angles(cx: float, cy: float, x0: float, x1: float, y0: float, y1: float) -> list[float]:
-    values = [_TAU * i / 32.0 for i in range(32)]
+def _angles(cx: float, cy: float, x0: float, x1: float, y0: float, y1: float, segments: int = 32) -> list[float]:
+    values = [_TAU * i / float(segments) for i in range(segments)]
     values += [math.atan2(py - cy, px - cx) % _TAU
                for px in (x0, x1) for py in (y0, y1)]
     result: list[float] = []
@@ -64,11 +64,14 @@ def _wall(mesh: _MeshBuilder, cx: float, cy: float, radius: float,
 
 
 def write_insert(path: Path, width: float, depth: float,
-                 openings: list[tuple[float, float, float]], thickness: float = 0.005) -> None:
+                 openings: list[tuple[float, float, float]], thickness: float = 0.005,
+                 segments: int = 32) -> None:
     """Write an OBJ plate with through holes, annular caps, and a top-hole bevel."""
     width = _positive("width", width)
     depth = _positive("depth", depth)
     thickness = _positive("thickness", thickness)
+    if not isinstance(segments, int) or segments < 8:
+        raise ValueError("segments must be an integer of at least 8")
     bevel = min(_BEVEL, thickness / 2.0)
 
     holes = []
@@ -101,7 +104,7 @@ def write_insert(path: Path, width: float, depth: float,
                     f"hole ({hx}, {hy}, r={radius}) must fit strictly inside its "
                     f"cell ({x0}, {x1}) x ({y0}, {y1}), including bevel")
             bounds = (x0, x1, y0, y1)
-            angles = _angles(hx, hy, x0, x1, y0, y1)
+            angles = _angles(hx, hy, x0, x1, y0, y1, segments)
             _cap(mesh, hx, hy, radius, bounds, angles, 0.0, False, width, depth)
             _cap(mesh, hx, hy, radius + bevel, bounds, angles, thickness, True, width, depth)
             bottom = _wall(mesh, hx, hy, radius, angles, 0.0, 0.0)

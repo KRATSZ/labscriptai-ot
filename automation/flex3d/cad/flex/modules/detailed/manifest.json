@@ -97,7 +97,8 @@
             1
           ],
           "vertices": 6140,
-          "triangles": 6652
+          "triangles": 6652,
+          "material": "steel_dark"
         },
         {
           "name": "base_steel",
@@ -111,7 +112,8 @@
             1
           ],
           "vertices": 768,
-          "triangles": 1520
+          "triangles": 1520,
+          "material": "brushed_steel"
         },
         {
           "name": "base_black",
@@ -139,7 +141,8 @@
             1
           ],
           "vertices": 7680,
-          "triangles": 10720
+          "triangles": 10720,
+          "material": "aluminum"
         },
         {
           "name": "base_well",
@@ -156,18 +159,62 @@
           "triangles": 24192
         },
         {
+          "name": "lid_steel",
+          "group": "lid",
+          "file": "thermocyclerModuleV2/parts/lid_steel.obj",
+          "stl": "thermocyclerModuleV2/parts/lid_steel.stl",
+          "rgba": [
+            0.67,
+            0.7,
+            0.73,
+            1
+          ],
+          "vertices": 672,
+          "triangles": 1324,
+          "material": "brushed_steel"
+        },
+        {
           "name": "lid_heated_pad",
           "group": "lid",
           "file": "thermocyclerModuleV2/parts/lid_heated_pad.obj",
           "stl": "thermocyclerModuleV2/parts/lid_heated_pad.stl",
           "rgba": [
-            0.36,
-            0.12,
-            0.065,
+            0.774,
+            0.483,
+            0.447,
             1
           ],
           "vertices": 96,
           "triangles": 188
+        },
+        {
+          "name": "lid_hinge_cover",
+          "group": "lid",
+          "file": "thermocyclerModuleV2/parts/lid_hinge_cover.obj",
+          "stl": "thermocyclerModuleV2/parts/lid_hinge_cover.stl",
+          "rgba": [
+            0.68,
+            0.7,
+            0.72,
+            1
+          ],
+          "vertices": 288,
+          "triangles": 564,
+          "material": "brushed_steel"
+        },
+        {
+          "name": "lid_black",
+          "group": "lid",
+          "file": "thermocyclerModuleV2/parts/lid_black.obj",
+          "stl": "thermocyclerModuleV2/parts/lid_black.stl",
+          "rgba": [
+            0.025,
+            0.031,
+            0.037,
+            1
+          ],
+          "vertices": 480,
+          "triangles": 940
         },
         {
           "name": "lid_white",
@@ -184,20 +231,6 @@
           "triangles": 5036
         },
         {
-          "name": "lid_steel",
-          "group": "lid",
-          "file": "thermocyclerModuleV2/parts/lid_steel.obj",
-          "stl": "thermocyclerModuleV2/parts/lid_steel.stl",
-          "rgba": [
-            0.67,
-            0.7,
-            0.73,
-            1
-          ],
-          "vertices": 192,
-          "triangles": 376
-        },
-        {
           "name": "lid_rubber",
           "group": "lid",
           "file": "thermocyclerModuleV2/parts/lid_rubber.obj",
@@ -212,20 +245,6 @@
           "triangles": 188
         },
         {
-          "name": "lid_black",
-          "group": "lid",
-          "file": "thermocyclerModuleV2/parts/lid_black.obj",
-          "stl": "thermocyclerModuleV2/parts/lid_black.stl",
-          "rgba": [
-            0.025,
-            0.031,
-            0.037,
-            1
-          ],
-          "vertices": 288,
-          "triangles": 564
-        },
-        {
           "name": "lid_aluminium",
           "group": "lid",
           "file": "thermocyclerModuleV2/parts/lid_aluminium.obj",
@@ -237,7 +256,8 @@
             1
           ],
           "vertices": 96,
-          "triangles": 188
+          "triangles": 188,
+          "material": "aluminum"
         }
       ],
       "closed_bounds_mm": {
@@ -290,16 +310,16 @@
           "name": "latch_front",
           "type": "slide",
           "axis": [
-            0,
             -1,
+            0,
             0
           ],
           "closed": 0,
           "open": 7,
           "unit": "mm",
           "pivot_mm": [
-            81.875,
-            6.924999999999997,
+            13.875,
+            45.925,
             69
           ]
         },
@@ -307,16 +327,16 @@
           "name": "latch_back",
           "type": "slide",
           "axis": [
-            0,
             1,
+            0,
             0
           ],
           "closed": 0,
           "open": 7,
           "unit": "mm",
           "pivot_mm": [
-            81.875,
-            84.925,
+            149.875,
+            45.925,
             69
           ]
         }
@@ -343,8 +363,8 @@
         "latch_front": {
           "parent": "root",
           "origin_mm": [
-            81.875,
-            6.925000190734863,
+            13.875,
+            45.92499923706055,
             69.0
           ],
           "optional": false
@@ -352,8 +372,8 @@
         "latch_back": {
           "parent": "root",
           "origin_mm": [
-            81.875,
-            84.92500305175781,
+            149.875,
+            45.92499923706055,
             69.0
           ],
           "optional": false
@@ -395,7 +415,8 @@
             1
           ],
           "vertices": 96,
-          "triangles": 188
+          "triangles": 188,
+          "material": "aluminum"
         },
         {
           "name": "base_steel",
@@ -409,7 +430,8 @@
             1
           ],
           "vertices": 576,
-          "triangles": 1136
+          "triangles": 1136,
+          "material": "brushed_steel"
         },
         {
           "name": "base_rubber",
@@ -440,20 +462,6 @@
           "triangles": 1824
         },
         {
-          "name": "platform_steel",
-          "group": "platform",
-          "file": "heaterShakerModuleV1/parts/platform_steel.obj",
-          "stl": "heaterShakerModuleV1/parts/platform_steel.stl",
-          "rgba": [
-            0.67,
-            0.7,
-            0.73,
-            1
-          ],
-          "vertices": 768,
-          "triangles": 1520
-        },
-        {
           "name": "platform_black",
           "group": "platform",
           "file": "heaterShakerModuleV1/parts/platform_black.obj",
@@ -464,18 +472,32 @@
             0.037,
             1
           ],
-          "vertices": 480,
-          "triangles": 940
+          "vertices": 864,
+          "triangles": 1708
         },
         {
-          "name": "platform_aluminium",
+          "name": "platform_rubber",
           "group": "platform",
-          "file": "heaterShakerModuleV1/parts/platform_aluminium.obj",
-          "stl": "heaterShakerModuleV1/parts/platform_aluminium.stl",
+          "file": "heaterShakerModuleV1/parts/platform_rubber.obj",
+          "stl": "heaterShakerModuleV1/parts/platform_rubber.stl",
           "rgba": [
-            0.56,
-            0.6,
-            0.64,
+            0.012,
+            0.016,
+            0.019,
+            1
+          ],
+          "vertices": 192,
+          "triangles": 380
+        },
+        {
+          "name": "platform_thermal_coating",
+          "group": "platform",
+          "file": "heaterShakerModuleV1/parts/platform_thermal_coating.obj",
+          "stl": "heaterShakerModuleV1/parts/platform_thermal_coating.stl",
+          "rgba": [
+            0.072,
+            0.077,
+            0.083,
             1
           ],
           "vertices": 96,
@@ -520,22 +542,9 @@
             0.73,
             1
           ],
-          "vertices": 192,
-          "triangles": 376
-        },
-        {
-          "name": "latch_front_edge",
-          "group": "latch_front",
-          "file": "heaterShakerModuleV1/parts/latch_front_edge.obj",
-          "stl": "heaterShakerModuleV1/parts/latch_front_edge.stl",
-          "rgba": [
-            0.3,
-            0.34,
-            0.38,
-            1
-          ],
-          "vertices": 384,
-          "triangles": 760
+          "vertices": 480,
+          "triangles": 948,
+          "material": "brushed_steel"
         },
         {
           "name": "latch_back_rubber",
@@ -576,22 +585,9 @@
             0.73,
             1
           ],
-          "vertices": 192,
-          "triangles": 376
-        },
-        {
-          "name": "latch_back_edge",
-          "group": "latch_back",
-          "file": "heaterShakerModuleV1/parts/latch_back_edge.obj",
-          "stl": "heaterShakerModuleV1/parts/latch_back_edge.stl",
-          "rgba": [
-            0.3,
-            0.34,
-            0.38,
-            1
-          ],
-          "vertices": 384,
-          "triangles": 760
+          "vertices": 480,
+          "triangles": 948,
+          "material": "brushed_steel"
         },
         {
           "name": "base_detail_steel",
@@ -605,7 +601,8 @@
             1
           ],
           "vertices": 768,
-          "triangles": 1520
+          "triangles": 1520,
+          "material": "brushed_steel"
         },
         {
           "name": "base_detail_black",
@@ -631,7 +628,7 @@
         "max": [
           156.25,
           91.75,
-          81.0
+          80.5
         ]
       },
       "nominal_envelope_note": "Nominal body envelope excludes small connectors/labels; see measured closed_bounds_mm.",
@@ -715,7 +712,8 @@
             1
           ],
           "vertices": 192,
-          "triangles": 376
+          "triangles": 376,
+          "material": "aluminum"
         },
         {
           "name": "base_steel",
@@ -729,7 +727,8 @@
             1
           ],
           "vertices": 1344,
-          "triangles": 2656
+          "triangles": 2656,
+          "material": "brushed_steel"
         },
         {
           "name": "base_cyan",
@@ -757,7 +756,8 @@
             1
           ],
           "vertices": 384,
-          "triangles": 752
+          "triangles": 752,
+          "material": "steel_dark"
         },
         {
           "name": "base_blue",
@@ -799,7 +799,8 @@
             1
           ],
           "vertices": 7488,
-          "triangles": 10344
+          "triangles": 10344,
+          "material": "aluminum"
         },
         {
           "name": "block_96_optional_edge",
@@ -813,7 +814,8 @@
             1
           ],
           "vertices": 5564,
-          "triangles": 5512
+          "triangles": 5512,
+          "material": "steel_dark"
         },
         {
           "name": "block_96_optional_well",
@@ -899,8 +901,8 @@
             0.037,
             1
           ],
-          "vertices": 7872,
-          "triangles": 11096
+          "vertices": 8256,
+          "triangles": 11848
         },
         {
           "name": "base_aluminium",
@@ -913,8 +915,9 @@
             0.64,
             1
           ],
-          "vertices": 576,
-          "triangles": 1128
+          "vertices": 192,
+          "triangles": 376,
+          "material": "aluminum"
         },
         {
           "name": "base_edge",
@@ -928,7 +931,8 @@
             1
           ],
           "vertices": 5228,
-          "triangles": 5172
+          "triangles": 5172,
+          "material": "steel_dark"
         },
         {
           "name": "base_white",
@@ -941,8 +945,8 @@
             0.89,
             1
           ],
-          "vertices": 5564,
-          "triangles": 5512
+          "vertices": 10056,
+          "triangles": 9972
         },
         {
           "name": "base_steel",
@@ -955,8 +959,9 @@
             0.73,
             1
           ],
-          "vertices": 13056,
-          "triangles": 25712
+          "vertices": 14592,
+          "triangles": 29168,
+          "material": "brushed_steel"
         },
         {
           "name": "base_well",
@@ -1070,7 +1075,8 @@
             1
           ],
           "vertices": 480,
-          "triangles": 940
+          "triangles": 940,
+          "material": "aluminum"
         },
         {
           "name": "base_steel",
@@ -1084,7 +1090,8 @@
             1
           ],
           "vertices": 768,
-          "triangles": 1520
+          "triangles": 1520,
+          "material": "brushed_steel"
         },
         {
           "name": "base_black",
@@ -1112,7 +1119,8 @@
             1
           ],
           "vertices": 3772,
-          "triangles": 3756
+          "triangles": 3756,
+          "material": "steel_dark"
         },
         {
           "name": "lid_edge",
@@ -1126,7 +1134,8 @@
             1
           ],
           "vertices": 4560,
-          "triangles": 4504
+          "triangles": 4504,
+          "material": "steel_dark"
         },
         {
           "name": "lid_steel",
@@ -1140,7 +1149,8 @@
             1
           ],
           "vertices": 96,
-          "triangles": 188
+          "triangles": 188,
+          "material": "brushed_steel"
         },
         {
           "name": "lid_rubber",
@@ -1182,7 +1192,8 @@
             1
           ],
           "vertices": 96,
-          "triangles": 188
+          "triangles": 188,
+          "material": "aluminum"
         }
       ],
       "closed_bounds_mm": {
