@@ -622,6 +622,9 @@ class Step:
 
 @dataclass
 class Plan:
+    # Joint positions in sample() use smooth() between consecutive keys.
+    body_interpolation = "smoothstep"
+
     run: ProtocolRun
     joints: tuple[str, ...]
     keys: list[Key]

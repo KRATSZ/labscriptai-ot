@@ -10,6 +10,10 @@ The front frame has a curved edge around the door, separate hinge barrels and a 
 
 The plugin exports meshes in metres, with body-local poses and the IDs used by the playback timeline. Each geometry has a name, a body name and a material name in `view.json`. The browser reads the exported geometry. A Blender importer or a camera replay can bind moving parts to those same bodies. Resolve names against each export. Numeric IDs and generated labware prefixes depend on the loaded deck. Use the matching analysis to identify a particular plate across different protocols.
 
+New Flex exports declare `body_interpolation` as `smoothstep`. For elapsed fraction `u` between two key times, use `u²(3 − 2u)` for body translation and quaternion slerp for orientation. This matches the Flex simulator's acceleration and deceleration between poses. Unmarked exports retain linear playback. Dynamic appearance fields keep their existing interpolation.
+
+For the two dry examples below, we sampled the browser body transforms at 30 Hz and compared them with the local simulator at the same times. Across 10,138 body positions the largest discrepancy fell from 49.48 mm to under 0.012 mm. This checks numerical consistency between renderers only. Physical trajectory accuracy and timing remain unverified.
+
 ## Geometry sources
 
 | Source | Use in this model |
@@ -42,7 +46,9 @@ Run `-m sim.web_player --protocol tests/fixtures/flex_staging_inspection.py` fro
 
 ![A gripper carrying the plate from C4 with the magnetic block on C3](assets/flex-model/staging.jpg)
 
-![Close-up and overhead view of the common base, level C4 and D4 seats and open magnetic block rings](assets/flex-model/deck-detail.jpg)
+<img src="assets/flex-model/deck-detail.jpg" width="49%" alt="Raised C4 and D4 seats and recessed clip screws beside the magnetic block"> <img src="assets/flex-model/deck-top.jpg" width="49%" alt="Overhead view of the straight row seam through columns 3 and 4">
+
+These two Blender views show the revised deck at frame 249. Each corner has a recessed tab with a bevelled screw head. The blue guide marks the rear left corner. The raised ribs stay outside the seating area. Tab profiles, screw locations and the appearance of the transparent resin are visual estimates. The browser approximates transmission through each rib using alpha blending.
 
 In each selected row the normal panel at position 3 extends under the raised seat at position 4. C4 and D4 share the same top plane. The seam between rows continues through both columns. The oblique view shows the step at the boundary of columns 3 and 4. The 96 metal collars on the magnetic block have open centres and sit below its nominal 38 mm labware interface. The ring profiles are approximate.
 

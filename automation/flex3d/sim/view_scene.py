@@ -17,6 +17,8 @@ view.json schema_version=1 (additive fields are allowed):
 - home: string body IDs -> [world x,y,z, row-major 3x3 rotation] (12 numbers).
 - moving: body IDs with varying world transforms; frames[].bodies contains
   their 12-number transforms. An omitted body uses home.
+- body_interpolation: optional "smoothstep" uses 3u²-2u³ for travel and
+  quaternion slerp for body orientation. Legacy exports use linear mixing.
 - dynamic: geometry IDs; each frames[].dyn entry has 10 body-local numbers
   [position xyz,size xyz,rgba], aligned by index with dynamic, not geoms.
   OT-2 appends a local quaternion [w,x,y,z] (14 numbers) for rotating module skins.
@@ -213,6 +215,8 @@ def write_view(plan, scene, folder: Path, *, camera_pose=None, timed_geoms=False
             for body in range(model.nbody)
         },
     }
+    if getattr(plan, "body_interpolation", None):
+        payload["body_interpolation"] = plan.body_interpolation
     path = folder / "view.json"
     path.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
     return path

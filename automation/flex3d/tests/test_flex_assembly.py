@@ -1,6 +1,7 @@
 """Check the same Flex chassis with two independently analyzed, dry layouts."""
 
 import json
+from collections import Counter
 from pathlib import Path
 import subprocess
 import sys
@@ -45,6 +46,8 @@ class FlexAssembly(unittest.TestCase):
                     for corner in ("bl", "br", "fl", "fr"):
                         guide = f"slot_{slot}_{corner}_guide"
                         self.assertEqual(guide in names, slot not in removed)
+                        for suffix in ("backing", "tongue", "screw", "screw_drive"):
+                            self.assertEqual(f"slot_{slot}_{corner}_{suffix}" in names, slot not in removed)
                         if guide in names:
                             mat = model.mat(model.geom(guide).matid[0]).name
                             self.assertEqual(mat, "clip_blue" if corner == "bl" else "clip_clear")
@@ -138,6 +141,66 @@ class FlexAssembly(unittest.TestCase):
         c, d = vertices("staging_C4"), vertices("staging_D4")
         np.testing.assert_allclose(c, d + [0, 107, 0], atol=0.001)
         np.testing.assert_allclose(c[:, 1].min() - d[:, 1].max(), 1.2, atol=0.001)
+
+    def test_exported_body_travel_matches_native_between_keys(self):
+        for preview in (self.model, self.staging):
+            view = json.loads(preview.view_path.read_text(encoding="utf-8"))
+            self.assertEqual(view["body_interpolation"], "smoothstep")
+            frames = view["frames"]
+            linear_error = 0
+            for left, right in zip(frames, frames[1:]):
+                a, b = (np.array([key["bodies"][str(i)][:3] for i in view["moving"]])
+                        for key in (left, right))
+                for u in (0.25, 0.5, 0.75):
+                    preview.scene.at(left["t"] + (right["t"] - left["t"]) * u)
+                    xyz = preview.scene.data.xpos[view["moving"]]
+                    weight = u * u * (3 - 2 * u)
+                    # Exported key times are rounded to 0.1 ms.
+                    np.testing.assert_allclose(a + weight * (b - a), xyz, rtol=0, atol=2e-5)
+                    linear_error = max(linear_error, np.abs(a + u * (b - a) - xyz).max())
+            self.assertGreater(linear_error, 0.01)
+
+    def test_recessed_clip_hardware_stays_below_both_seat_planes(self):
+        scene = self.staging.scene
+        scene.at(0)
+        for slot in ("B1", "B2", "B3", "C3", "C4", "D4"):
+            centre = scene.data.geom(f"slot_{slot}_insert").xpos[:2] * 1000
+            seat = 14.5 if slot.endswith("4") else 0
+            for corner, sx, sy in (("fl", -1, -1), ("fr", 1, -1), ("bl", -1, 1), ("br", 1, 1)):
+                with self.subTest(slot=slot, corner=corner):
+                    prefix = f"slot_{slot}_{corner}_"
+                    head = self.mesh_mm(scene, prefix + "screw")
+                    drive = scene.data.geom(prefix + "screw_drive").xpos * 1000
+                    np.testing.assert_allclose(drive[:2] - centre, [sx * 52, sy * 30], atol=0.001)
+                    np.testing.assert_allclose((head.min(0) + head.max(0))[:2] / 2, drive[:2], atol=0.001)
+                    tongue = self.mesh_mm(scene, prefix + "tongue")
+                    backing = self.mesh_mm(scene, prefix + "backing")
+                    self.assertLess(backing[:, 2].max(), tongue[:, 2].min())
+                    self.assertAlmostEqual(tongue[:, 2].max(), head[:, 2].min(), delta=0.001)
+                    self.assertLess(head[:, 2].max(), seat)
+                    self.assertLess(drive[2] + 1000 * scene.model.geom(prefix + "screw_drive").size[1], seat)
+                    for part in ("foot", "guide"):
+                        xy = np.abs(self.mesh_mm(scene, prefix + part)[:, :2] - centre)
+                        self.assertTrue(np.all((xy[:, 0] > 64) | (xy[:, 1] > 43)))
+
+    def test_perforated_panels_are_closed_after_mesh_export(self):
+        scene = self.staging.scene
+        scene.at(0)
+        model = scene.model
+        for name in ("slot_B1", "slot_B2", "slot_B3", "slot_C3", "staging_C4"):
+            with self.subTest(name=name):
+                mesh = model.geom_dataid[model.geom(name).id]
+                start = model.mesh_faceadr[mesh]
+                faces = model.mesh_face[start:start + model.mesh_facenum[mesh]]
+                vertices = self.mesh_mm(scene, name)
+                # Weld coincident vertices at sharp edges before checking
+                # that each edge has two opposing faces.
+                _, ids = np.unique(vertices.round(4), axis=0, return_inverse=True)
+                tris = ids.reshape(-1)[faces]
+                edges = Counter((t[i], t[(i + 1) % 3]) for t in tris for i in range(3))
+                self.assertTrue(all(a != b and n == edges[b, a] == 1 for (a, b), n in edges.items()))
+                # One closed shell with the central cutout and four pockets.
+                self.assertEqual(len(set(ids.reshape(-1))) - len(edges) // 2 + len(tris), 2 - 2 * 5)
 
     def test_staging_adapter_follows_any_subset_of_rows(self):
         base, definition = load_deck(), json.loads(DECK_PATH.read_text())

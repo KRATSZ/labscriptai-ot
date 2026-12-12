@@ -310,6 +310,23 @@ function applyFrame(frame) {
   });
 }
 
+function interpolateBody(left, right, u, mode) {
+  if (u === 0) return left;
+  if (u === 1) return right;
+  const smooth = mode === "smoothstep";
+  const travel = smooth ? u * u * (3 - 2 * u) : u;
+  const pose = left.map((value, i) => value + (right[i] - value) * travel);
+  if (smooth && left.some((v, i) => i >= 3 && v !== right[i])) {
+    // Averaging rotation matrix entries makes a hinged lid shrink mid-turn.
+    const rotation = values => new THREE.Quaternion().setFromRotationMatrix(bodyMatrixFrom(values)).normalize();
+    const q = rotation(left).slerp(rotation(right), travel);
+    const m = new THREE.Matrix4().makeRotationFromQuaternion(q).elements;
+    // Three stores columns first. The export stores rows first.
+    pose.splice(3, 9, m[0], m[4], m[8], m[1], m[5], m[9], m[2], m[6], m[10]);
+  }
+  return pose;
+}
+
 function poseAt(time) {
   const frames = view.frames;
   if (!frames.length) return;
@@ -333,7 +350,7 @@ function poseAt(time) {
   for (const id of ids) {
     const left = a.bodies[id] || view.home[id];
     const right = b.bodies[id] || left;
-    mixed.bodies[id] = left.map((value, i) => value + (right[i] - value) * u);
+    mixed.bodies[id] = interpolateBody(left, right, u, view.body_interpolation);
   }
   for (let i = 0; i < a.dyn.length; i += 1) {
     const pack = a.dyn[i].map((value, k) => value + (b.dyn[i][k] - value) * u);
@@ -412,6 +429,9 @@ function lightFlexStudio(renderer, scene) {
 
 function mount(payload) {
   if (payload.schema_version != null && payload.schema_version !== 1) throw new Error("Unsupported 3D scene format. Update the plugin and reopen the preview.");
+  if (payload.body_interpolation != null && !["linear", "smoothstep"].includes(payload.body_interpolation)) {
+    throw new Error("Unsupported body interpolation. Update the plugin and reopen the preview.");
+  }
   view = payload;
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -473,7 +493,8 @@ function mount(payload) {
     const clip = isFlex && ["clip_blue", "clip_clear"].includes(geom.material);
     const mouldedShell = isFlex && (clip || geom.material === "plate_clear_pp" ||
       ["labware_pe_tip", "labware_official_tip", "labware_official_filter_tip"].includes(geom.material));
-    const materialKey = JSON.stringify([geom.rgba, geom.tex, geom.emission, geom.roughness, geom.metalness, glass, mouldedShell]);
+    const materialKey = JSON.stringify([geom.rgba, geom.tex, geom.emission, geom.roughness, geom.metalness,
+      glass, mouldedShell, clip && geom.material]);
     let material = dynamic ? null : materialCache.get(materialKey);
     if (!material) {
       const Surface = glass ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
@@ -490,7 +511,24 @@ function mount(payload) {
         metalness: geom.metalness ?? 0.04,
         side: mouldedShell ? THREE.FrontSide : THREE.DoubleSide,
       });
-      if (mouldedShell) {
+      if (clip) {
+        // Approximate transmission through the thin ribs by alpha blending.
+        // Keep specular reflections visible on edge without repeatedly
+        // blending a white diffuse layer over the metal below each rib.
+        material.roughness = 0.12;
+        material.color.multiplyScalar(geom.material === "clip_blue" ? 1.05 : 0.055);
+        material.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+            float cosine = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
+            float grazing = pow(1.0 - cosine, 2.0);
+            float rim = abs(inverseTransformDirection(normal, viewMatrix).z);
+            diffuseColor.a = mix(opacity, 0.90, grazing);
+            vec3 reflection = 1.7 * totalSpecular + vec3(0.36 * rim * opacity);
+            outgoingLight = (reflection + opacity * diffuseColor.rgb) / max(diffuseColor.a, 0.001);
+            #include <opaque_fragment>
+          `);
+        };
+      } else if (mouldedShell) {
         // Retain the tint and opacity of each part face-on. At a grazing
         // angle a moulded rim catches a narrow, brighter reflection.
         material.onBeforeCompile = shader => {

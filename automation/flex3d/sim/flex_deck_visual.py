@@ -7,7 +7,60 @@ raised shelves are included in the clearance sweep.
 
 from __future__ import annotations
 
-from sim.flex_shell import MM, AssetBook, cyl, mesh_geom, rrect
+import math
+
+from sim.flex_shell import MM, AssetBook, _MeshBuilder, _area, _ear_clip, cyl, mesh_geom, rrect, write_lathe
+
+
+# Outline of a recessed clip tongue, relative to its corner in mm. Both
+# axes point into the slot. The raised ribs remain outside the rack skirt.
+_TONGUE = [(0, 0), (24, 0), (24, 9), (10, 23), (0, 23)]
+
+
+def _write_panel(path, bounds, insert, width, depth, lo, hi):
+    """One closed panel with the centre opening and four corner pockets."""
+
+    mesh = _MeshBuilder()
+    edges = set()
+
+    def tile(loop):
+        if _area(loop) < 0:
+            loop.reverse()
+        triangles = _ear_clip(loop)
+        for z, sign in ((lo, -1), (hi, 1)):
+            normal = (0, 0, sign)
+            ids = [mesh.add((*point, z), normal) for point in loop]
+            for a, b, c in triangles:
+                mesh.tri(ids[a], ids[b], ids[c], normal)
+        # Shared edges are internal to the cap, never vertical walls.
+        for a, b in zip(loop, loop[1:] + loop[:1]):
+            if (b, a) in edges:
+                edges.remove((b, a))
+            else:
+                edges.add((a, b))
+
+    def quadrant(ring, sx, sy):
+        # Follow each rounded corner from the x axis to the y axis.
+        arc = [p for p in ring if p[0] * sx > 0 and p[1] * sy > 0]
+        if sx * sy < 0:
+            arc.reverse()
+        return [(arc[0][0], 0), *arc, (0, arc[-1][1])]
+
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            outer = quadrant(bounds, sx, sy)
+            inner = quadrant(insert, sx, sy)
+            pocket = [(sx * (width / 2 - x * MM), sy * (depth / 2 - y * MM)) for x, y in _TONGUE]
+            tile([*outer, pocket[1], pocket[0], pocket[-1]])
+            tile([outer[-1], *reversed(inner), outer[0], *reversed(pocket[1:])])
+    for a, b in sorted(edges):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = math.hypot(dx, dy)
+        normal = (dy / length, -dx / length, 0)
+        i, j, k, last = [mesh.add((*p, z), normal) for p, z in ((a, lo), (b, lo), (b, hi), (a, hi))]
+        mesh.tri(i, j, k, normal)
+        mesh.tri(i, k, last, normal)
+    mesh.write(path)
 
 
 def _fixtures(spec) -> dict[str, str]:
@@ -40,13 +93,10 @@ def _seat(book, name, bounds, shape, origin, width, depth, z=0.0):
     key = f"slot_{name}"
     outer = rrect(-0.018, 0.018, -0.018, 0.018, 0.003, 0.003, seg=4)
     inner = rrect(-0.009, 0.009, -0.009, 0.009, 0.002, 0.002, seg=4)
-    if z:
-        # Only this envelope participates in the staging clearance sweep.
-        panel = book.extrusion(f"step_{z:.6f}", bounds, outer, 2, 0, z)
-        yield mesh_geom(f"staging_{name}", panel, "slot_plate", 0, (cx, cy, 0))
-    else:
-        panel = book.extrusion("panel_" + shape, bounds, outer, 2, -0.002, 0)
-        yield mesh_geom(key, panel, "slot_plate", 0, (cx, cy, 0))
+    # The staging sweep uses the same outer envelope as before.
+    panel = book._mesh(f"panel_{shape}_{z:.6f}",
+                       lambda path: _write_panel(path, bounds, outer, width, depth, 0 if z else -0.002, z))
+    yield mesh_geom(f"staging_{name}" if z else key, panel, "slot_plate", 0, (cx, cy, 0))
     ring = book.extrusion("slot_insert", outer, inner, 2, -0.002, -0.0001)
     floor = book.extrusion("slot_recess", inner, None, 2, -0.002, -0.0017)
     yield mesh_geom(key + "_insert", ring, "brushed_steel", 0, (cx, cy, z))
@@ -69,6 +119,10 @@ def _clips(book, name, origin, width, depth, z=0.0):
         (-5.9, 3), (-5.9, 12), (-0.2, 12), (-0.2, 13.5), (-5.9, 14),
         (-5.9, 21.5), (-0.2, 22), (-0.2, 23.5), (-6, 23.5), (-7.5, 22),
     ]
+    # The shoulder and bevel catch light around a recessed centre.
+    profile = [(1.45, -0.65), (3.9, -0.65), (3.9, -0.42), (3.3, -0.12),
+               (2.0, -0.12), (1.45, -0.45), (1.45, -0.65)]
+    head = book._mesh("clip_socket", lambda path: write_lathe(path, [(r * MM, h * MM) for r, h in profile], 20))
     for corner, sx, sy in (("fl", 1, 1), ("fr", -1, 1), ("bl", 1, -1), ("br", -1, -1)):
         x = origin[0] if sx > 0 else origin[0] + width
         y = origin[1] if sy > 0 else origin[1] + depth
@@ -77,12 +131,23 @@ def _clips(book, name, origin, width, depth, z=0.0):
         contour = [(a * MM * sx, b * MM * sy) for a, b in outline]
         guide = book.extrusion("guide_" + corner, contour, None, 2, 0.0015, 0.014)
         yield mesh_geom(key + "_guide", guide, material, 0, (x, y, z))
-        foot = [(-14, -1), (-7, -8), (22, -8), (24, -6), (24, -0.2), (-0.2, -0.2),
-                (-0.2, 24), (-6, 24), (-14, 16)]
+        foot = [(-8, -6), (-6, -8), (22, -8), (24, -6), (24, -0.2), (-0.2, -0.2),
+                (-0.2, 24), (-6, 24), (-8, 22)]
         base = book.extrusion("clip_" + corner, [(a * MM * sx, b * MM * sy) for a, b in foot],
                               None, 2, 0, 0.0015)
         yield mesh_geom(key + "_foot", base, material, 0, (x, y, z))
-        yield from _socket(key + "_screw", x - sx * 0.0105, y + sy * 0.007, z + 0.0019, 0.0026)
+        # Below the seat, the translucent tongue and its metal backing
+        # extend inward. Even the socket drive stays below the seat plane.
+        tongue = [(a * MM * sx, b * MM * sy) for a, b in _TONGUE]
+        # Separate the optical interfaces. Coplanar metal and transparent
+        # faces can produce stripes in a ray-traced view.
+        backing = book.extrusion("backing_" + corner, tongue, None, 2, -0.002, -0.0014)
+        inset = book.extrusion("tongue_" + corner, tongue, None, 2, -0.0013, -0.00065)
+        yield mesh_geom(key + "_backing", backing, "slot_plate", 0, (x, y, z))
+        yield mesh_geom(key + "_tongue", inset, material, 0, (x, y, z))
+        px, py = x + sx * 0.012, y + sy * 0.013
+        yield mesh_geom(key + "_screw", head, "fastener", 0, (px, py, z))
+        yield cyl(key + "_screw_drive", (px, py, z - 0.00065), (px, py, z - 0.00045), 0.00145, "graphite")
 
 
 def _caddy(name, x, y, length):
