@@ -45,8 +45,8 @@ the top of the case. The 8-channel nozzle row runs along y (front
 to back) because the labware JSON lays wells A..H of column 1 along y; the
 photos show the row head-on, so they do not settle the direction.
 
-The gripper follows ``gripper-components.png``: a thin white slab, long front
-to back, with the rounded notch at the back, base with the calibration pin,
+The gripper follows ``gripper-components.png``: a carriage-mounted white shell,
+a telescoping dark slide, a lower base with the calibration pin,
 attachment screws, black jaws, white paddles. ``gripperV1.3.json`` fixes the
 rest: the jaw centre sits 74 mm in front of the mount and the jaws close along
 y (calibration pins at y ±54 mm), 60-92 mm apart. Opentrons grips labware by
@@ -143,6 +143,10 @@ EJECTOR_END = 0.011  # clears the 9.4–9.8 mm seat overlap in flex_scene
 FACE_INSET = 0.0016
 CASE_SCREW_Z = (0.241, 0.158)
 GRIPPER_W = 0.036
+# Visual dimensions for the two-piece cover and its moving column.
+GRIPPER_BASE_TOP = 0.106
+GRIPPER_WALL = 0.0034
+GRIPPER_SLIDE_GAP = 0.001
 # Half-distance between paddle inner faces, from ``jawWidth`` 60-92 mm.
 JAW_OPEN = 0.046
 JAW_CLOSED_MIN = 0.030
@@ -1327,6 +1331,7 @@ def carriage_geoms(book: AssetBook, tools: tuple[str, ...] = ()) -> str:
         rbox(book, "carriage_foot", (x0 + 0.003, MOUNT_Y + 0.001, Z_PLATE_BOTTOM - 0.006),
              (step, BLOCK_DY[0], Z_PLATE_BOTTOM + 0.002), "graphite", 0.002, 0),
     ]
+    g.extend(_gripper_housing(book))
     for side, x, y in (("left", x0 + 0.003, MOUNT_Y), ("right", x1 - 0.003, EXTENSION_Y)):
         g.append(rbox(book, f"z_rail_{side}", (x - 0.002, y - 0.003, Z_PLATE_BOTTOM + 0.01),
                       (x + 0.002, y, HEAD_TOP - 0.01), "chrome", 0.0012, 0))
@@ -1384,13 +1389,13 @@ def _pipette_xml(book: AssetBook, name: str, face: str, dy: tuple[float, float])
               (right - left - 2 * FACE_INSET, top - bottom - 0.003), face, 0),
         rbox(book, f"{name}_vent", (left + 0.004, front + 0.004, top - 0.001),
              (right - 0.004, back - 0.004, top + 0.0012), "graphite", 0.0008, 0),
-        rbox(book, f"{name}_foot", (left + 0.002, front + 0.002, bottom - 0.002),
-             (right - 0.002, back - 0.002, bottom + 0.001), "satin_black", 0.001, 0),
+        rbox(book, f"{name}_foot", (left + FACE_INSET, front + 0.0001, bottom - 0.002),
+             (right - FACE_INSET, back - 0.002, bottom + 0.0015), "charcoal", 0.0006, 0),
     ]
-    # Flush bright edge returns and real recessed screw heads, visible at grazing angles.
-    for edge, x in enumerate((left + 0.0008, right - 0.0008)):
-        parts.append(rbox(book, f"{name}_edge_{edge}", (x - 0.0008, front, bottom + 0.0006),
-                          (x + 0.0008, front + 0.003, top - 0.0006), "brushed_steel", 0.0006, 0))
+    # Light rails continue past the print to frame the dark bottom lip.
+    for edge, x in enumerate((left + FACE_INSET / 2, right - FACE_INSET / 2)):
+        parts.append(rbox(book, f"{name}_edge_{edge}", (x - FACE_INSET / 2, front, bottom - 0.002),
+                          (x + FACE_INSET / 2, front + 0.003, top - 0.0006), "beam", 0.00045, 0))
     for i, z in enumerate(CASE_SCREW_Z):
         x = left + 0.0064
         for suffix, radius, depth, finish in (
@@ -1562,11 +1567,65 @@ def pipette_8_right_body(book: AssetBook, z_range: str, tip: TipSpec | None = No
     return _eight_channel_body(book, "pipette_8_right", z_range, tip, "pipette_8r", "tip_8r", face)
 
 
+def _gripper_housing(book: AssetBook) -> list[str]:
+    """Upper shell in carriage coordinates. Only the insert moves in Z.
+
+    The opening uses four walls so the existing per-geom clearance sweep
+    can check the slide against each wall, even when fully retracted.
+    """
+    x = GRIPPER_DX
+    side = GRIPPER_W / 2
+    front, back = GRIPPER_FRONT, EXTENSION_Y
+    yn = back - 0.017
+    bottom = Z_PARK + GRIPPER_BASE_TOP + 0.002
+    top = Z_PARK + PIPETTE_BOTTOM + PIPETTE_H
+    z_notch, fillet = Z_PARK + 0.205, 0.016
+    corner = [(yn, z_notch - fillet), (yn, z_notch), (yn + fillet, z_notch)]
+    corner += arc((yn + fillet, z_notch - fillet), fillet, 90, 180)[1:-1]
+    wall = GRIPPER_WALL
+    radius = 0.002
+    # Round the outside corners only. Flat mating edges close the long
+    # side panels without drawing a false vertical joint on the shell.
+    foot = (arc((x - side + radius, front + radius), radius, 180, 270)
+            + arc((x + side - radius, front + radius), radius, 270, 360)
+            + [(x + side, front + wall), (x - side, front + wall)])
+    rear = ([(x - side, yn - wall), (x + side, yn - wall)]
+            + arc((x + side - radius, yn - radius), radius, 0, 90)
+            + arc((x - side + radius, yn - radius), radius, 90, 180))
+
+    def panel(name, points):
+        mesh = book.extrusion(name, points, None, 2, bottom, top - 0.003)
+        return mesh_geom(name, mesh, "white", 0)
+
+    parts = [
+        panel("gripper_housing", foot),
+        panel("gripper_housing_rear", rear),
+        rbox(book, "gripper_extension", (x - side + 0.0002, yn - wall, z_notch),
+             (x + side - 0.0002, back, top - 0.003), "white", 0.002, 0),
+        mesh_geom("gripper_fillet", book.extrusion("gripper_fillet", corner, None, 0,
+                  x - side + 0.0008, x + side - 0.0008), "white", 0),
+        rbox(book, "gripper_cap", (x - side + 0.001, front + 0.001, top - 0.006),
+             (x + side - 0.001, back - 0.003, top), "graphite", 0.0015, 0),
+    ]
+    for hand, sign in (("left", -1), ("right", 1)):
+        a, b = sorted((x + sign * (side - wall), x + sign * side))
+        parts.append(panel(f"gripper_housing_{hand}", [
+            (a, front + wall), (b, front + wall), (b, yn - wall), (a, yn - wall),
+        ]))
+    for k, z in enumerate((z_notch - 0.034, bottom + 0.012)):
+        y = yn - 0.007
+        parts.append(cyl(f"gripper_screw_{k}", (x + side - 0.001, y, z),
+                         (x + side + 0.0008, y, z), 0.0022, "chrome", 0))
+        parts.append(cyl(f"visual_gripper_screw_left_{k}", (x - side - 0.0008, y, z),
+                         (x - side + 0.001, y, z), 0.0022, "chrome", 1))
+    return parts
+
+
 def gripper_body(book: AssetBook, z_range: str, jaw_f_range: str, jaw_b_range: str) -> str:
     """Gripper on the extension mount. Z is its own joint; the jaws slide apart along y.
 
-    The slab is thin in x and runs from the mount plate forward past the front
-    jaw; the notch cuts the lower back corner. ``gripper_center`` is the bottom
+    The dark slide and the white base move together inside the fixed
+    housing on the carriage. ``gripper_center`` is the bottom
     midpoint between the two paddles, 74 mm in front of the mount. A plate grip
     commands that point to ``gripHeightFromLabwareBottom`` minus half the paddle.
     """
@@ -1574,26 +1633,27 @@ def gripper_body(book: AssetBook, z_range: str, jaw_f_range: str, jaw_b_range: s
     tool = TOOL_BY_NAME["gripper"]
     w = GRIPPER_W
     front, back = GRIPPER_FRONT, EXTENSION_Y
-    base_lo, base_hi = 0.070, 0.106
-    top = PIPETTE_BOTTOM + PIPETTE_H
-    z_notch, fillet = 0.205, 0.016
+    base_lo, base_hi = 0.070, GRIPPER_BASE_TOP
     yn = back - 0.017
-    corner = [(yn, z_notch - fillet), (yn, z_notch), (yn + fillet, z_notch)]
-    corner += arc((yn + fillet, z_notch - fillet), fillet, 90, 180)[1:-1]
     side = w / 2
+    inset = GRIPPER_WALL + GRIPPER_SLIDE_GAP
+    # The column nests inside the shroud at park and remains engaged
+    # at the lowest rendered pose. All dimensions here are illustrative.
+    # Leave room behind the slide for the curved mounting shoulder.
+    # Its rotated local bounding box reaches 8 mm forward of the notch.
+    stem_rear = yn - 0.010
+    stem_top = base_hi + (Z_PARK - Z_RANGE[0]) + 0.013
     g = [
-        # Continuous front skin. The shoulder turns into the mounting recess only at the rear.
-        rbox(book, "gripper_housing", (-side, front, base_hi + 0.0006), (side, yn, top - 0.003), "white", 0.002, 0),
-        rbox(book, "gripper_extension", (-side + 0.0002, yn - 0.003, z_notch),
-             (side - 0.0002, back, top - 0.003), "white", 0.002, 0),
-        mesh_geom("gripper_fillet", book.extrusion("gripper_fillet", corner, None, 0, -side + 0.0008, side - 0.0008), "white", 0),
-        rbox(book, "gripper_cap", (-side + 0.003, front + 0.003, top - 0.006), (side - 0.003, back - 0.003, top), "graphite", 0.002, 0),
+        rbox(book, "gripper_slide", (-side + inset, front + inset, base_hi),
+             (side - inset, stem_rear, stem_top), "satin_black", 0.0016, 0),
+        rbox(book, "gripper_base_joint", (-0.00016, front - 0.0001, base_lo + 0.0015),
+             (0.00016, front + 0.0002, base_hi - 0.001), "aluminum_dark", 0.0001, 0),
         rbox(book, "gripper_base", (-side, front, base_lo), (side, yn - 0.005, base_hi), "white", 0.0016, 0),
         rbox(book, "gripper_base_seam", (-side + 0.0004, front + 0.0004, base_hi - 0.001),
-             (side - 0.0004, yn - 0.002, base_hi + 0.0015), "satin_black", 0.0006, 0),
+             (side - 0.0004, yn - 0.002, base_hi + 0.002), "satin_black", 0.0006, 0),
         rbox(book, "gripper_base_trim", (-side + 0.0004, yn - 0.005, base_lo + 0.002),
              (side - 0.0004, yn - 0.003, base_hi), "satin_black", 0.0008, 0),
-        rbox(book, "gripper_base_rear", (-side, yn - 0.003, base_lo), (side, yn, base_hi + 0.003), "white", 0.001, 0),
+        rbox(book, "gripper_base_rear", (-side, yn - 0.003, base_lo), (side, yn, base_hi + 0.002), "white", 0.001, 0),
         rbox(book, "gripper_jaw_guide", (-0.010, front, base_lo - 0.008), (0.010, JAW_FORWARD + JAW_OPEN + JAW_PAD, base_lo), "graphite", 0.0015, 0),
         mesh_geom("gripper_pin_slot", book.extrusion("pin_slot",
                   rrect(front + 0.022, front + 0.049, 0.081, 0.094, 0.005, 0.005),
@@ -1603,9 +1663,6 @@ def gripper_body(book: AssetBook, z_range: str, jaw_f_range: str, jaw_b_range: s
         cyl("gripper_pin_head", (side + 0.001, front + 0.025, 0.0875),
             (side + 0.001, front + 0.029, 0.0875), 0.0036, "brushed_steel", 0),
     ]
-    for k, z in enumerate((z_notch - 0.034, base_hi + 0.014)):
-        g.append(cyl(f"gripper_screw_{k}", (side - 0.001, yn - 0.007, z), (side + 0.0008, yn - 0.007, z), 0.0022, "chrome", 0))
-        g.append(cyl(f"visual_gripper_screw_left_{k}", (-side - 0.0008, yn - 0.007, z), (-side + 0.001, yn - 0.007, z), 0.0022, "chrome", 1))
     jaws = []
     y0 = JAW_FORWARD
     for name, sign, jaw_range in (("front", -1, jaw_f_range), ("back", 1, jaw_b_range)):

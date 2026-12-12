@@ -64,9 +64,11 @@ class FlexAssembly(unittest.TestCase):
         np.testing.assert_allclose(xy("tip_8_H") - xy("tip_8_A"), [0, -63], atol=1e-5)
 
     @staticmethod
-    def mesh_mm(scene, name):
+    def mesh_mm(scene, name, data=None):
         """Measure the exported geometry, including MuJoCo's mesh recentering."""
-        model, data = scene.model, scene.data
+        model = scene.model
+        if data is None:
+            data = scene.data
         gid = model.geom(name).id
         mesh = model.geom_dataid[gid]
         if mesh < 0:
@@ -109,6 +111,73 @@ class FlexAssembly(unittest.TestCase):
         self.assertGreaterEqual(len(gaps), 2)
         self.assertAlmostEqual(max(gaps), 92, delta=0.002)
         self.assertGreaterEqual(min(gaps), 59.999)
+
+    def test_gripper_slide_and_fixed_shroud_in_both_exports(self):
+        for preview in (self.staging, self.model):
+            view = json.loads(preview.view_path.read_text(encoding="utf-8"))
+            names = {g["name"]: g["body_name"] for g in view["geoms"]}
+            for name in ("gripper_housing", "gripper_housing_left", "gripper_housing_right",
+                         "gripper_housing_rear", "gripper_cap", "gripper_fillet", "gripper_extension",
+                         "gripper_screw_0", "gripper_screw_1"):
+                self.assertEqual(names[name], "carriage")
+            for name in ("gripper_slide", "gripper_base", "gripper_base_joint", "gripper_pin_slot"):
+                self.assertEqual(names[name], "gripper")
+
+            scene = preview.scene
+            travel, offsets = [], []
+            for key in preview.plan.keys:
+                scene.at(key.t)
+                shell = self.mesh_mm(scene, "gripper_housing").min(axis=0)
+                base = self.mesh_mm(scene, "gripper_base").max(axis=0)
+                slide = self.mesh_mm(scene, "gripper_slide").min(axis=0)
+                carriage = scene.data.body("carriage").xpos * 1000
+                jaw = scene.data.site("gripper_center").xpos * 1000
+                travel.append((jaw[2], shell[2] - base[2]))
+                offsets.append(np.concatenate([shell - carriage, slide - jaw, base - jaw]))
+            self.assertGreater(np.ptp(travel, axis=0).min(), 150)
+            np.testing.assert_allclose(np.ptp(offsets, axis=0), 0, atol=0.001)
+            np.testing.assert_allclose(np.ptp(np.sum(travel, axis=1)), 0, atol=0.001)
+
+    def test_slide_stays_between_the_cover_walls_across_z_range(self):
+        import mujoco
+
+        scene = self.staging.scene
+        model = scene.model
+        # Use separate data so the measured range does not change playback.
+        data = mujoco.MjData(model)
+        for z in np.linspace(*model.joint("z_gripper").range, 23):
+            with self.subTest(z=z):
+                data.joint("z_gripper").qpos[0] = z
+                mujoco.mj_forward(model, data)
+
+                def bounds(name):
+                    pts = self.mesh_mm(scene, name, data)
+                    return pts.min(axis=0), pts.max(axis=0)
+
+                low, high = bounds("gripper_slide")
+                for axis, near, far in ((0, "gripper_housing_left", "gripper_housing_right"),
+                                        (1, "gripper_housing", "gripper_housing_rear")):
+                    self.assertGreater(low[axis], bounds(near)[1][axis])
+                    self.assertLess(high[axis], bounds(far)[0][axis])
+                rim = bounds("gripper_housing")[0][2]
+                self.assertGreater(high[2], rim)
+                self.assertLess(high[2], bounds("gripper_cap")[0][2])
+                self.assertAlmostEqual(low[2], bounds("gripper_base")[1][2], delta=0.001)
+                self.assertLessEqual(bounds("gripper_base_seam")[1][2], rim + 0.001)
+
+    def test_pipette_side_rails_frame_the_lower_trim(self):
+        for preview, names in ((self.model, ["pipette_1000_left"]),
+                               (self.staging, ["pipette_8", "pipette_1000"])):
+            scene = preview.scene
+            scene.at(0)
+            for name in names:
+                lip = self.mesh_mm(scene, name + "_foot")
+                left, right = [self.mesh_mm(scene, name + f"_edge_{i}") for i in (0, 1)]
+                self.assertAlmostEqual(left[:, 0].max(), lip[:, 0].min(), delta=0.001)
+                self.assertAlmostEqual(right[:, 0].min(), lip[:, 0].max(), delta=0.001)
+                for rail in (left, right):
+                    self.assertAlmostEqual(rail[:, 2].min(), lip[:, 2].min(), delta=0.001)
+                    self.assertLessEqual(rail[:, 1].min(), lip[:, 1].min())
 
     def test_shoe_only_in_empty_bay(self):
         for preview, empty in ((self.staging, set()), (self.model, {"right"})):

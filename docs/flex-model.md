@@ -30,6 +30,16 @@ For the two dry examples below, we sampled the browser body transforms at 30 Hz 
 | [Upstream geometry tree inspected](https://github.com/Opentrons/opentrons/tree/a5c0b893399fc93b95f19c41086d0f14b94e9d2a/shared-data/pipette/definitions/2/geometry) | All 13 pipette glTF files at this revision were empty placeholders. The asset search did not identify a complete Flex mechanical assembly with downloadable, redistributable geometry. |
 | [Editable module assets and provenance](../automation/flex3d/cad/flex/modules/detailed/README.md) | Project-authored module meshes and joint groups. Fine surface profiles, reflections and small fixtures are visual approximations. |
 
+## Carriage and gripper motion
+
+<img src="assets/flex-model/arm-raised.jpg" width="49%" alt="Retracted slide beside the two pipettes"> <img src="assets/flex-model/arm-lowered.jpg" width="49%" alt="The dark slide extended below the stationary upper cover">
+
+Frames 48 and 86 of the staging example use one camera. Watch the lower edge of the white upper cover relative to the pipette labels. It stays with the carriage while the dark slide and the lower white block descend. The narrow rails on each pipette now extend to the dark lip below the printed face. The print still follows the instrument selected by the analysis.
+
+The [Flex gripper overview](https://docs.opentrons.com/flex/system-description/gripper/) identifies the separate extension mount. The slide profile, panel seams and finishes are visual estimates. The cover uses four separate walls so the clearance check can inspect the moving insert throughout its stroke. The existing jaw axes, contact faces, pipette sites and key times are unchanged.
+
+When binding an export, look up each part by name. The upper cover (`gripper_housing` and its side and rear walls), cap, extension and screws follow `carriage`. The `gripper_slide` and `gripper_base` follow `gripper`. The paddles still follow their individual jaw bodies. The older studio, motion and deck examples on this page predate this split.
+
 ## Inspect the result
 
 From `automation/flex3d`, run the installed Flex Python with `-m sim.web_player --protocol tests/fixtures/flex_model_inspection.py` and open the printed URL. The dry inspection fixture opens the thermocycler, picks up one tip and discards it at A3, then carries the empty plate to the thermocycler. Pick the machine view to orbit the enclosure or the deck view to inspect the tips.
