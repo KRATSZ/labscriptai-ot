@@ -399,7 +399,14 @@ function lightFlexStudio(renderer, scene) {
     lamp.geometry.dispose();
     lamp.material.dispose();
   }
-  scene.environmentIntensity = 0.85;
+  // Approximate the light inside the enclosure even when the roof blocks
+  // the studio key. Local falloff also gives the flat deck some depth.
+  for (const x of [-0.23, 0.33]) {
+    const light = new THREE.PointLight(0xf1f7ff, 0.115, 1.05, 2);
+    light.position.set(x, 0.04, 0.565);
+    scene.add(light);
+  }
+  scene.environmentIntensity = 0.76;
   scene.background.setHex(0xe3e6e8);
 }
 
@@ -424,7 +431,7 @@ function mount(payload) {
   controls.addEventListener("change", invalidate);
   const isFlex = info.robot_type === "OT-3 Standard";
   if (isFlex) lightFlexStudio(renderer, scene);
-  scene.add(new THREE.AmbientLight(0xffffff, isFlex ? 0.45 : 1.4));
+  scene.add(new THREE.AmbientLight(0xffffff, isFlex ? 0.23 : 1.4));
   const sun = new THREE.DirectionalLight(isFlex ? 0xfff5e9 : 0xffffff, isFlex ? 1.55 : 2.0);
   sun.position.set(1, -1.2, 2);
   sun.castShadow = true;
@@ -463,7 +470,8 @@ function mount(payload) {
     const dynamic = dynIndex.has(geom.gid);
     const glass = isFlex && geom.group === 2;
     // These meshes already have separate outer and inner walls and an open rim.
-    const mouldedShell = isFlex && (geom.material === "plate_clear_pp" ||
+    const clip = isFlex && ["clip_blue", "clip_clear"].includes(geom.material);
+    const mouldedShell = isFlex && (clip || geom.material === "plate_clear_pp" ||
       ["labware_pe_tip", "labware_official_tip", "labware_official_filter_tip"].includes(geom.material));
     const materialKey = JSON.stringify([geom.rgba, geom.tex, geom.emission, geom.roughness, geom.metalness, glass, mouldedShell]);
     let material = dynamic ? null : materialCache.get(materialKey);
@@ -482,7 +490,22 @@ function mount(payload) {
         metalness: geom.metalness ?? 0.04,
         side: mouldedShell ? THREE.FrontSide : THREE.DoubleSide,
       });
+      if (mouldedShell) {
+        // Retain the tint and opacity of each part face-on. At a grazing
+        // angle a moulded rim catches a narrow, brighter reflection.
+        material.onBeforeCompile = shader => {
+          shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", `
+            float edge = pow(1.0 - clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0), 3.0);
+            diffuseColor.a = mix(diffuseColor.a, 1.0, edge * 0.55);
+            outgoingLight += vec3(0.34 * edge);
+            #include <opaque_fragment>
+          `);
+        };
+      }
       if (glass) {
+        // A pane is a closed box. Shade just the near surface because the
+        // reflection below already accounts for both interfaces.
+        material.side = THREE.FrontSide;
         material.roughness = 0.07;
         material.clearcoat = 1;
         material.clearcoatRoughness = 0.045;
@@ -493,7 +516,7 @@ function mount(payload) {
             float facing = clamp(dot(normalize(vViewPosition), normal), 0.0, 1.0);
             float fresnel = 0.04 + 0.96 * pow(1.0 - facing, 5.0);
             diffuseColor.a = opacity + (1.0 - opacity) * 2.0 * fresnel / (1.0 + fresnel);
-            outgoingLight = (2.0 * totalSpecular + opacity * diffuseColor.rgb) / max(diffuseColor.a, 0.001);
+            outgoingLight = (2.0 * totalSpecular + opacity * diffuseColor.rgb * 0.18) / max(diffuseColor.a, 0.001);
             #include <opaque_fragment>
           `);
         };
@@ -519,9 +542,10 @@ function mount(payload) {
       mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry, 35),
         new THREE.LineBasicMaterial({ color: 0x24313b, transparent: true, opacity: 0.12 })));
     }
-    // Instance fixed opaque pieces in their own moving body. Dynamic tips
-    // retain individually addressable meshes for pick-up and return.
-    if (isFlex && !dynamic && !material.transparent && !geom.group) {
+    // The small guides of one colour do not overlap on the deck. Other
+    // transparent parts still need per-object sorting, and dynamic tips
+    // need individual visibility changes at each pickup.
+    if (isFlex && !dynamic && (!material.transparent || clip) && !geom.group) {
       const key = `${geom.body}:${shape.uuid}:${material.uuid}`;
       if (!batches.has(key)) batches.set(key, { holder, meshes: [] });
       batches.get(key).meshes.push(mesh);
@@ -565,6 +589,15 @@ function mount(payload) {
     position: center.clone().add(new THREE.Vector3(radius * 0.75, -radius * 1.55, radius * 0.55)).toArray(),
     target: [center.x, center.y - radius * 0.08, center.z], fov: 38,
   };
+  function fitWidth() {
+    // Leave room for the full front edge (including raised staging slots)
+    // when the step list makes the canvas narrower. Preserve orbit and pan.
+    if (isFlex) {
+      const deck = document.getElementById("view").value === "deck";
+      camera.zoom = Math.min(1, camera.aspect / (deck ? 1.6 : 1.18));
+    }
+    camera.updateProjectionMatrix();
+  }
   function resetView() {
     invalidate();
     const mode = document.getElementById("view").value;
@@ -577,7 +610,7 @@ function mount(payload) {
     scene.traverse((obj) => {
       if (obj.isMesh && obj.userData.sceneGroup > 0) obj.visible = mode === "machine";
     });
-    camera.updateProjectionMatrix();
+    fitWidth();
     controls.update();
   }
   document.getElementById("view").addEventListener("change", resetView);
@@ -590,7 +623,7 @@ function mount(payload) {
     const height = stage.clientHeight || 640;
     renderer.setSize(width, height, false);
     camera.aspect = width / Math.max(height, 1);
-    camera.updateProjectionMatrix();
+    fitWidth();
   }
   resize();
   window.addEventListener("resize", resize);

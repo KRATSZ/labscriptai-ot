@@ -13,7 +13,7 @@ Front (``front-touchscreen``, ``educational``) and front three-quarter
 angles the vendor publishes. So:
 
 * modelled from those photos: the black front with rounded top corners, the
-  logo above a long blue status light, the door glass and its two hinges in
+  logo above a long status light, the door glass and its two hinges in
   the top corners, the handle slot under the deck, the touchscreen standing
   proud of the frame at gantry height, the silver frame that wraps both sides
   and the top, the large side window, handle caps and handle recesses on the
@@ -22,20 +22,16 @@ angles the vendor publishes. So:
   the USB strip.
 * back: no photo at all. One plain silver panel that follows the frame
   profile.
-* cable chain, rear connectors: not modelled.
+* cable chain: short representative section. Rear connectors are omitted.
 
 Overall size is 87 x 69 x 84 cm (W x D x H) from NOTES.md. Slot size and
 positions come from ``cad/flex/deck/ot3_standard.json`` through
 ``flex_scene.Deck``. Where the deck sits inside the shell (height above the
 floor, gaps to the walls) is a judgement call, not a measurement.
 
-Gantry. The photos put the crossbar across the middle of the window: a tall
-aluminium beam whose ends ride on silver rail covers that show through the
-side windows. Its depth is never visible; it is kept at 4 cm so the home pose
-at the back of the deck still fits. The head is a dark mounting plate with a
-column behind it, rising above the beam as in ``front-touchscreen``.
-The pipettes and gripper hang on the plate's front face and slide out below
-it; the plate stops well above the tallest labware.
+Gantry. The nominal tool positions come from the SDK. The crossbar and
+stepped mounting plates are visual envelopes fitted behind those positions.
+The gripper extension is set back from the pipette mounts.
 
 Mounts, from NOTES.md: a Flex carries two pipettes (any mix of 1-channel and
 8-channel) or one 96-channel across both mounts, plus a gripper on the
@@ -107,29 +103,38 @@ DECK_UNDER = -0.008
 SCREEN_Z = 0.40
 
 RAIL_Z_M = 0.40
-BEAM_DY = (0.026, 0.066)
+BEAM_DY = (0.082, 0.122)
 BEAM_H = 0.11
-# Front face of the head plate. Every tool's back face sits on it.
-MOUNT_Y = 0.012
-BLOCK_DY = (0.020, 0.074)
+BLOCK_DY = (0.078, 0.130)
 BLOCK_H = BEAM_H + 0.024
 BLOCK_DX = (-0.09, 0.098)
 TRUCK_W = 0.025
 HEAD_TOP = 0.60
 
-PIPETTE_W = 0.046
-PIPETTE_DY = (-0.032, MOUNT_Y)
-# Deep enough to sit over all eight nozzles, no further forward than nozzle H.
-PIPETTE_8_DY = (-0.066, MOUNT_Y)
+# Opentrons v9.1.2 defaults_ot3.py and shared-data geometry, millimetres.
+# All three slides use the right single-channel nozzle as the XY datum.
+# Keep the datum even when the protocol loads only a left-hand instrument.
+_LEFT_MOUNT_X = -13.5
+_RIGHT_MOUNT_X = 40.5
+_PIPETTE_MOUNT_Y = -60.5
+_GRIPPER_MOUNT_X, _GRIPPER_MOUNT_Y = 84.55, -12.75
+_NOZZLE_X, _SINGLE_Y, _EIGHT_A_Y = -8.0, -22.0, -16.0
+_BASE_X, _BASE_Y = 19.5, -74.325  # gripperV1.3 baseOffsetFromMount
+MOUNT_Y = -_SINGLE_Y * MM
+EXTENSION_Y = (_GRIPPER_MOUNT_Y - _PIPETTE_MOUNT_Y - _SINGLE_Y) * MM
+PIPETTE_8_DX = (_LEFT_MOUNT_X - _RIGHT_MOUNT_X) * MM
+PIPETTE_8_DY_OFFSET = (_EIGHT_A_Y - _SINGLE_Y) * MM
+GRIPPER_DX = (_GRIPPER_MOUNT_X + _BASE_X - _RIGHT_MOUNT_X - _NOZZLE_X) * MM
+JAW_FORWARD = EXTENSION_Y + _BASE_Y * MM
+
+# Housing envelopes relative to each tool's own nozzle A1. Side seams,
+# vent, print and vertical proportions are visual estimates.
+PIPETTE_DX = (-0.030, 0.0195)
+PIPETTE_DY = (-0.042, MOUNT_Y)
+PIPETTE_8_HOUSING_DX = (-0.0305, 0.0195)
+PIPETTE_8_DY = (-0.079, MOUNT_Y - PIPETTE_8_DY_OFFSET)
 PIPETTE_H = 0.28
 PIPETTE_BOTTOM = 0.07
-# Nozzle A of the left 8-channel sits 54 mm left of the right 1-channel nozzle:
-# mount offsets -13.5 / 40.5 mm in ``defaults_ot3.py``, equal ``nozzleOffset`` x.
-PIPETTE_8_DX = -0.054
-# Nozzle A of a right-mount 8-channel is the right 1-channel nozzle, at x = 0.
-# Jaw centre 71.5 mm right of the 1-channel nozzle: gripper mount offset 84.55 mm
-# plus ``baseOffsetFromMount`` 19.5 mm, less the right nozzle at 32.5 mm.
-GRIPPER_DX = 0.0715
 GRIPPER_W = 0.036
 # Half-distance between paddle inner faces, from ``jawWidth`` 60-92 mm.
 JAW_OPEN = 0.046
@@ -137,12 +142,7 @@ JAW_CLOSED_MIN = 0.030
 # Jaw bar thickness along y, and paddle width along x.
 JAW_PAD = 0.005
 PADDLE_W = 0.022
-# On the robot the jaw centre is 4.6 mm in front of the 1-channel nozzle, from a
-# gripper mount 48 mm behind the pipette mounts. This head has one flat mount
-# plate 12 mm behind the nozzles, so the jaw centre sits 40 mm forward: the
-# open back jaw then stays in front of that plate.
-JAW_FORWARD = -0.040
-GRIPPER_FRONT = JAW_FORWARD - JAW_OPEN - JAW_PAD
+GRIPPER_FRONT = JAW_FORWARD - JAW_OPEN - JAW_PAD - 0.004
 NOZZLE_PITCH = 0.009
 
 Z_RANGE = (-0.01, 0.21)
@@ -153,7 +153,7 @@ Z_PARK = Z_RANGE[1]
 
 
 def _f(value: float) -> str:
-    return f"{value:.5f}"
+    return f"{value:.6f}"
 
 
 def _v(*values: float) -> str:
@@ -173,12 +173,12 @@ class Tool:
 
 
 TOOLS = (
-    Tool("pipette_8", "z_8", "tip_8_A", PIPETTE_8_DX, 0.0, 0.0),
+    Tool("pipette_8", "z_8", "tip_8_A", PIPETTE_8_DX, PIPETTE_8_DY_OFFSET, 0.0),
     Tool("pipette_1000", "z", "tip", 0.0, 0.0, 0.0),
     # 1000 uL single on the left mount: same x offset as the 8-channel, its own Z joint.
     Tool("pipette_1000_left", "z_left", "tip_left", PIPETTE_8_DX, 0.0, 0.0),
     # 8-channel on the right mount: nozzle A at the right single's x, its own Z joint.
-    Tool("pipette_8_right", "z_8_right", "tip_8r_A", 0.0, 0.0, 0.0),
+    Tool("pipette_8_right", "z_8_right", "tip_8r_A", 0.0, PIPETTE_8_DY_OFFSET, 0.0),
     Tool("gripper", "z_gripper", "gripper_center", GRIPPER_DX, JAW_FORWARD, 0.0),
 )
 TOOL_BY_NAME = {t.body: t for t in TOOLS}
@@ -265,7 +265,8 @@ class Layout:
         margin = 0.005
         return {
             "x": (left_truck - BLOCK_DX[0] + margin, right_truck - BLOCK_DX[1] - margin),
-            "y": (self.iy0 + 0.03, self.iy1 - BLOCK_DY[1] - 0.003),
+            "y": (self.iy0 - PIPETTE_8_DY[0] - PIPETTE_8_DY_OFFSET + 0.002,
+                  self.iy1 - BLOCK_DY[1] - 0.005),
             "z": Z_RANGE,
             "z_8": Z_RANGE,
             "z_left": Z_RANGE,
@@ -889,7 +890,7 @@ def _screen(title: str, labware_count: int) -> Image.Image:
     w, h = 880, 550
     img = Image.new("RGB", (w, h), (8, 9, 10))
     draw = ImageDraw.Draw(img)
-    pad = 26
+    pad = 0
     draw.rectangle((pad, pad, w - pad, h - pad), fill=(246, 247, 249))
     draw.text((pad + 26, pad + 22), "LOCAL PREVIEW", font=_font(26), fill=(110, 116, 124))
     title_font = _font(36, bold=True, cjk=not title.isascii())
@@ -956,24 +957,33 @@ def make_textures(book: AssetBook, layout: Layout, deck, title: str = "Flex Tran
     h = round((layout.iy1 - layout.iy0) * px_per_m)
     deck_img = Image.new("RGB", (w, h), (44, 48, 52))
     draw = ImageDraw.Draw(deck_img)
-    font = _font(44, True)
+    font = _font(24, True)
     slot_w, slot_d = deck.slot_size
     rows: dict[str, float] = {}
     cols: dict[str, float] = {}
     for name, pos in deck.slots.items():
         rows[name[0]] = (pos[1] + deck.corner[1] + slot_d / 2) * MM
         cols[name[1:]] = (pos[0] + deck.corner[0] + slot_w / 2) * MM
-    ring = (150, 154, 160)
-    for letter, y in rows.items():
-        px = (layout.slot_x[0] - 0.05 - layout.ix0) * px_per_m
-        py = h - (y - layout.iy0) * px_per_m
-        draw.ellipse((px - 34, py - 34, px + 34, py + 34), outline=ring, width=4)
-        _text_center(draw, (px, py), letter, font, (215, 218, 222))
-    for number, x in cols.items():
+    ink = (222, 224, 225)
+
+    def glyph(x, y, text, *, small=False):
         px = (x - layout.ix0) * px_per_m
-        py = h - (layout.slot_y[1] + 0.05 - layout.iy0) * px_per_m
-        draw.ellipse((px - 34, py - 34, px + 34, py + 34), outline=ring, width=4)
-        _text_center(draw, (px, py), number, font, (215, 218, 222))
+        py = h - (y - layout.iy0) * px_per_m
+        dx, dy = (13, 10) if small else (16, 18)
+        draw.rounded_rectangle((px - dx, py - dy, px + dx, py + dy),
+                               radius=4 if small else 11, outline=ink, width=2 if small else 3)
+        _text_center(draw, (px, py), text, _font(13, True) if small else font, ink)
+
+    for letter, y in rows.items():
+        glyph(layout.slot_x[0] - 0.111, y, letter)
+    for number, x in cols.items():
+        glyph(x, layout.slot_y[0] - 0.031, number)
+    # Printed front-left key includes the optional staging column even
+    # when the default metal panels are installed.
+    for row, letter in enumerate(sorted(rows)):
+        for column in range(4):
+            glyph(layout.slot_x[0] - 0.090 + column * 0.016,
+                  layout.slot_y[0] - 0.022 - row * 0.013, f"{letter}{column + 1}", small=True)
     book.texture("deck", deck_img, specular=0.2, shininess=0.3)
 
 
@@ -983,10 +993,10 @@ def materials_xml() -> str:
     <material name="labware_rack" rgba="0.095 0.112 0.125 1" specular="0.24" shininess="0.20"/>
     <material name="labware_generic_rack" rgba="0.42 0.45 0.47 1" specular="0.24" shininess="0.24"/>
     <material name="labware_rack_green" rgba="0.18 0.55 0.20 1" specular="0.30" shininess="0.28"/>
-    <material name="labware_rack_yellow" rgba="0.84 0.58 0.10 1" specular="0.30" shininess="0.28"/>
-    <material name="labware_rack_blue" rgba="0.04 0.28 0.76 1" specular="0.30" shininess="0.28"/>
+    <material name="labware_rack_yellow" rgba="0.95 0.75 0.06 1" specular="0.30" shininess="0.28"/>
+    <material name="labware_rack_blue" rgba="0.04 0.62 0.79 1" specular="0.30" shininess="0.28"/>
     <material name="labware_rack_cyan" rgba="0.06 0.49 0.62 1" specular="0.30" shininess="0.28"/>
-    <material name="labware_rack_magenta" rgba="0.58 0.16 0.55 1" specular="0.30" shininess="0.28"/>
+    <material name="labware_rack_magenta" rgba="0.73 0.30 0.65 1" specular="0.30" shininess="0.28"/>
     <material name="labware_rack_insert" rgba="0.16 0.185 0.20 1" specular="0.35" shininess="0.36"/>
     <material name="labware_tube" rgba="0.62 0.69 0.72 0.14" specular="0.6" shininess="0.66"/>
     <material name="labware_tube_rim" rgba="0.59 0.66 0.69 0.55" specular="0.45" shininess="0.42"/>
@@ -1017,7 +1027,7 @@ def materials_xml() -> str:
     <material name="white" rgba="0.93 0.94 0.95 1" specular="0.35" shininess="0.35"/>
     <material name="chrome" rgba="0.86 0.88 0.90 1" specular="0.9" shininess="0.85" reflectance="0.2" metallic="0.92" roughness="0.16"/>
     <material name="brushed_steel" rgba="0.68 0.70 0.72 1" specular="0.8" shininess="0.49" reflectance="0.14" metallic="0.78" roughness="0.32"/>
-    <material name="glass" rgba="0.70 0.80 0.88 0.10" specular="0.9" shininess="0.95"/>
+    <material name="glass" rgba="0.70 0.80 0.88 0.045" specular="0.9" shininess="0.95"/>
     <material name="tint" rgba="0.68 0.72 0.75 0.08" specular="0.35" shininess="0.6"/>
     <material name="led_blue" rgba="0.06 0.40 1.0 1" emission="0.65" specular="0"/>
     <material name="led_diffuser" rgba="0.92 0.97 1.0 1" emission="0.95" specular="0.05"/>
@@ -1025,7 +1035,9 @@ def materials_xml() -> str:
     <material name="fastener" rgba="0.66 0.69 0.72 1" specular="0.88" shininess="0.82" reflectance="0.18" metallic="0.88" roughness="0.18"/>
     <material name="led_white" rgba="1 1 1 1" emission="0.9"/>
     <material name="accent_blue" rgba="0.12 0.45 0.90 1" specular="0.3" emission="0.15" metallic="0.16" roughness="0.40"/>
-    <material name="slot_plate" rgba="0.70 0.72 0.75 1" specular="0.55" shininess="0.5" metallic="0.64" roughness="0.34"/>
+    <material name="slot_plate" rgba="0.82 0.84 0.85 1" specular="0.55" shininess="0.5" metallic="0.50" roughness="0.42"/>
+    <material name="clip_blue" rgba="0.08 0.57 0.85 0.42" specular="0.75" shininess="0.67"/>
+    <material name="clip_clear" rgba="0.94 0.97 0.97 0.26" specular="0.8" shininess="0.75"/>
     <material name="tip_marker" rgba="0.95 0.22 0.15 1" emission="0.3"/>
     <material name="lens" rgba="0.02 0.03 0.05 1" specular="0.9" shininess="0.9"/>
     """
@@ -1034,7 +1046,7 @@ def materials_xml() -> str:
 # ---------------------------------------------------------------- enclosure
 
 
-def chassis_xml(book: AssetBook, layout: Layout, deck) -> str:
+def chassis_xml(book: AssetBook, layout: Layout, panels: list[str]) -> str:
     """Static body (frame, panels, deck, rails), then the door and the two side windows."""
 
     L = layout
@@ -1118,7 +1130,12 @@ def chassis_xml(book: AssetBook, layout: Layout, deck) -> str:
 
     screen_x = L.x1 - 0.12
     g.append(rbox(book, "touch_bezel", (screen_x - 0.095, L.y0 + 0.0008, SCREEN_Z - 0.062), (screen_x + 0.095, f0 + 0.002, SCREEN_Z + 0.062), "aluminum", 0.008, 1))
-    g.append(label(book, "touch_screen", (screen_x, L.y0 + 0.0005, SCREEN_Z), (0.178, 0.111), "screen", 1))
+    g.append(rbox(book, "touch_glass", (screen_x - 0.092, L.y0 + 0.0005, SCREEN_Z - 0.059),
+                  (screen_x + 0.092, L.y0 + 0.004, SCREEN_Z + 0.059), "piano_black", 0.0015, 1))
+    # Seven-inch active LCD. Use the preview texture's 16:10 aspect ratio.
+    diagonal = 7 * 25.4 * MM
+    scale = diagonal / math.hypot(16, 10)
+    g.append(label(book, "touch_screen", (screen_x, L.y0 + 0.0002, SCREEN_Z), (16 * scale, 10 * scale), "screen", 1))
 
     for name, x_face, out in (("left", sx0, -1.0), ("right", sx1, 1.0)):
         x_lo, x_hi = sorted((x_face - out * 0.001, x_face + out * (s - 0.0002)))
@@ -1156,28 +1173,10 @@ def chassis_xml(book: AssetBook, layout: Layout, deck) -> str:
         g.append(rbox(book, f"rail_{name}_mount", (x - 0.012, L.iy0 + 0.01, RAIL_Z_M - 0.03), (x + 0.012, L.iy1 - 0.01, RAIL_Z_M - 0.008), "graphite", 0.003, 0))
 
     g.append(
-        f'<geom name="deck_plate" type="box" pos="{_v((L.ix0 + L.ix1) / 2, (L.iy0 + L.iy1) / 2, DECK_UNDER / 2)}" '
-        f'size="{_v((L.ix1 - L.ix0) / 2, (L.iy1 - L.iy0) / 2, -DECK_UNDER / 2)}" material="deck" group="0"/>'
+        f'<geom name="deck_plate" type="box" pos="{_v((L.ix0 + L.ix1) / 2, (L.iy0 + L.iy1) / 2, (DECK_UNDER - 0.002) / 2)}" '
+        f'size="{_v((L.ix1 - L.ix0) / 2, (L.iy1 - L.iy0) / 2, (-DECK_UNDER - 0.002) / 2)}" material="deck" group="0"/>'
     )
-    slot_w, slot_d = deck.slot_size
-    for name, pos in sorted(deck.slots.items()):
-        x0 = (pos[0] + deck.corner[0]) * MM
-        y0 = (pos[1] + deck.corner[1]) * MM
-        x1 = x0 + slot_w * MM
-        y1 = y0 + slot_d * MM
-        g.append(rbox(book, f"slot_{name}", (x0, y0, 0.0), (x1, y1, 0.0018), "slot_plate", 0.0007, 0))
-        arm, bar = 0.016, 0.0035
-        for k, (cx_, cy_, ix, iy) in enumerate(
-            [(x0, y0, 1, 1), (x1, y0, -1, 1), (x0, y1, 1, -1), (x1, y1, -1, -1)]
-        ):
-            along_x = sorted((cx_, cx_ + ix * arm))
-            along_y = sorted((cy_, cy_ + iy * arm))
-            edge_x = sorted((cx_, cx_ + ix * bar))
-            edge_y = sorted((cy_, cy_ + iy * bar))
-            g.append(rbox(book, f"slot_{name}_c{k}a", (along_x[0], edge_y[0], 0.0), (along_x[1], edge_y[1], 0.0026), "accent_blue", 0.0006, 0))
-            g.append(rbox(book, f"slot_{name}_c{k}b", (edge_x[0], along_y[0], 0.0), (edge_x[1], along_y[1], 0.0026), "accent_blue", 0.0006, 0))
-        for k, x in enumerate((x0 + 0.005, x1 - 0.005)):
-            g.append(cyl(f"slot_{name}_screw{k}", (x, (y0 + y1) / 2, 0.0), (x, (y0 + y1) / 2, 0.0024), 0.0028, "chrome", 0))
+    g.extend(panels)
 
     body = "\n      ".join(g)
 
@@ -1243,52 +1242,51 @@ def bridge_geoms(book: AssetBook, layout: Layout) -> str:
         # bridge_geoms is parented to the moving Y bridge. Keep the links in
         # that local frame so their world position follows the gantry and
         # remains inside the enclosure at every recorded pose.
-        y0 = BEAM_DY[0] - 0.004 + index * 0.002
+        y0 = BEAM_DY[0] - 0.004 + index * 0.0055
         g.append(rbox(book, f"visual_cable_chain_link_{index}", (chain_x - 0.006, y0, chain_z - 0.010),
-                      (chain_x + 0.006, y0 + 0.030, chain_z + 0.010), "matte_black", 0.0025, 1))
-        g.append(cyl(f"visual_cable_chain_pin_{index}", (chain_x - 0.007, y0 + 0.015, chain_z),
-                     (chain_x + 0.007, y0 + 0.015, chain_z), 0.0017, "fastener", 1))
+                      (chain_x + 0.006, y0 + 0.0050, chain_z + 0.010), "matte_black", 0.0025, 1))
+        g.append(cyl(f"visual_cable_chain_pin_{index}", (chain_x - 0.007, y0 + 0.0025, chain_z),
+                     (chain_x + 0.007, y0 + 0.0025, chain_z), 0.0017, "fastener", 1))
     return "\n        ".join(g)
 
 
 def carriage_geoms(book: AssetBook, tools: tuple[str, ...] = ()) -> str:
-    """X slider: dark head plate in front, a block around the beam and a column above it.
-
-    Carriage frame: x = 1000 uL tip x, y = tip y, z absolute. The tools hang on
-    the plate's front face at ``MOUNT_Y``. ``tools`` are the mounted pipette
-    tool names; the seams are drawn only between bays that hold something.
-    """
+    """Stepped carriage with separate pipette and extension mounting faces."""
 
     z, hb = RAIL_Z_M, BLOCK_H / 2
     x0, x1 = BLOCK_DX
+    step = 0.035
     g = [
-        rbox(book, "z_rail_plate", (x0, MOUNT_Y, Z_PLATE_BOTTOM), (x1, BLOCK_DY[0], HEAD_TOP), "head_plate", 0.004, 0),
-        rbox(book, "visual_head_front_panel", (x0 + 0.022, MOUNT_Y + 0.001, Z_PLATE_BOTTOM + 0.026),
-             (x1 - 0.022, MOUNT_Y + 0.004, HEAD_TOP - 0.026), "recess", 0.003, 1),
-        rbox(book, "visual_head_front_trim_left", (x0 + 0.012, MOUNT_Y + 0.001, Z_PLATE_BOTTOM + 0.018),
-             (x0 + 0.018, MOUNT_Y + 0.005, HEAD_TOP - 0.018), "aluminum_dark", 0.0015, 1),
-        rbox(book, "visual_head_front_trim_right", (x1 - 0.018, MOUNT_Y + 0.001, Z_PLATE_BOTTOM + 0.018),
-             (x1 - 0.012, MOUNT_Y + 0.005, HEAD_TOP - 0.018), "aluminum_dark", 0.0015, 1),
-        rbox(book, "carriage_block", (x0 + 0.004, BLOCK_DY[0] - 0.001, z - hb), (x1 - 0.004, BLOCK_DY[1], z + hb), "graphite", 0.008, 0),
-        rbox(book, "carriage_column", (x0 + 0.012, BLOCK_DY[0] - 0.001, z + hb - 0.01), (x1 - 0.012, BLOCK_DY[0] + 0.036, HEAD_TOP - 0.004), "graphite", 0.006, 0),
-        rbox(book, "carriage_foot", (x0 + 0.003, MOUNT_Y + 0.001, Z_PLATE_BOTTOM - 0.006), (x1 - 0.003, BLOCK_DY[0] + 0.012, Z_PLATE_BOTTOM + 0.002), "graphite", 0.002, 0),
+        rbox(book, "z_rail_plate", (x0, MOUNT_Y, Z_PLATE_BOTTOM), (step, BLOCK_DY[0], HEAD_TOP), "head_plate", 0.005, 0),
+        rbox(book, "extension_mount", (step - 0.003, EXTENSION_Y, Z_PLATE_BOTTOM),
+             (x1, BLOCK_DY[0], HEAD_TOP), "head_plate", 0.003, 0),
+        rbox(book, "carriage_block", (x0 + 0.004, BLOCK_DY[0] - 0.001, z - hb),
+             (x1 - 0.004, BLOCK_DY[1], z + hb), "graphite", 0.008, 0),
+        rbox(book, "carriage_column", (x0 + 0.012, BLOCK_DY[0] - 0.001, z + hb - 0.01),
+             (x1 - 0.012, BLOCK_DY[0] + 0.036, HEAD_TOP - 0.004), "graphite", 0.006, 0),
+        rbox(book, "carriage_foot", (x0 + 0.003, MOUNT_Y + 0.001, Z_PLATE_BOTTOM - 0.006),
+             (step, BLOCK_DY[0], Z_PLATE_BOTTOM + 0.002), "graphite", 0.002, 0),
     ]
-    for side, x in (("left", x0 + 0.0055), ("right", x1 - 0.0035)):
-        g.append(rbox(book, f"z_rail_{side}", (x - 0.0025, MOUNT_Y - 0.004, Z_PLATE_BOTTOM + 0.01), (x + 0.0025, MOUNT_Y, HEAD_TOP - 0.01), "chrome", 0.0012, 0))
-    for index, x in enumerate((x0 + 0.032, x1 - 0.032)):
-        for row, z_pos in enumerate((Z_PLATE_BOTTOM + 0.040, HEAD_TOP - 0.040)):
-            g.append(cyl(f"visual_head_fastener_{index}_{row}", (x, MOUNT_Y + 0.001, z_pos),
-                         (x, MOUNT_Y + 0.006, z_pos), 0.0022, "fastener", 1))
-    # Seams between the mounted bays, in x order: left mount, right mount, gripper.
-    centers = []
-    if "pipette_8" in tools or "pipette_1000_left" in tools:
-        centers.append(PIPETTE_8_DX)
-    if "pipette_1000" in tools or "pipette_8_right" in tools:
-        centers.append(0.0)
-    centers.append(GRIPPER_DX)
-    for k, (a, b) in enumerate(zip(centers, centers[1:])):
-        x = (a + b) / 2
-        g.append(rbox(book, f"head_seam_{k}", (x - 0.0015, MOUNT_Y - 0.0006, Z_PLATE_BOTTOM + 0.012), (x + 0.0015, MOUNT_Y + 0.001, HEAD_TOP - 0.012), "graphite", 0.0004, 0))
+    for side, x, y in (("left", x0 + 0.003, MOUNT_Y), ("right", x1 - 0.003, EXTENSION_Y)):
+        g.append(rbox(book, f"z_rail_{side}", (x - 0.002, y - 0.003, Z_PLATE_BOTTOM + 0.01),
+                      (x + 0.002, y, HEAD_TOP - 0.01), "chrome", 0.0012, 0))
+
+    for side, x, installed in (
+        ("left", PIPETTE_8_DX, {"pipette_8", "pipette_1000_left"}),
+        ("right", 0.0, {"pipette_8_right", "pipette_1000"}),
+    ):
+        if installed.intersection(tools):
+            continue
+        # Empty bays show the vertical guides and fasteners behind the missing tool.
+        cx = x - 0.005
+        g.append(rbox(book, f"empty_bay_{side}", (cx - 0.023, MOUNT_Y - 0.003, Z_PLATE_BOTTOM + 0.01),
+                      (cx + 0.023, MOUNT_Y, HEAD_TOP - 0.01), "satin_black", 0.001, 0))
+        for index, rail in enumerate((cx - 0.015, cx + 0.015)):
+            g.append(rbox(book, f"guide_{side}_{index}", (rail - 0.002, MOUNT_Y - 0.005, Z_PLATE_BOTTOM + 0.022),
+                          (rail + 0.002, MOUNT_Y - 0.003, HEAD_TOP - 0.022), "steel_dark", 0.0007, 0))
+            for row, height in enumerate((Z_PLATE_BOTTOM + 0.04, HEAD_TOP - 0.04)):
+                g.append(cyl(f"visual_head_fastener_{side}_{index}_{row}", (rail, MOUNT_Y - 0.006, height),
+                             (rail, MOUNT_Y - 0.005, height), 0.0022, "fastener", 0))
     return "\n          ".join(g)
 
 
@@ -1299,17 +1297,27 @@ def pipette_face_material(book: AssetBook, tool: str, volume: str, channels: str
 
 
 def _pipette_xml(book: AssetBook, name: str, face: str, dy: tuple[float, float]) -> list[str]:
-    """Silver housing with the black front label, top vent and a dark foot."""
+    """Asymmetric housing, dark trim, label, side seams and a vented top."""
 
-    half = PIPETTE_W / 2
+    left, right = PIPETTE_8_HOUSING_DX if dy == PIPETTE_8_DY else PIPETTE_DX
+    cx = (left + right) / 2
     top = PIPETTE_BOTTOM + PIPETTE_H
     front, back = dy
-    return [
-        rbox(book, f"{name}_housing", (-half, front, PIPETTE_BOTTOM), (half, back, top), "aluminum", 0.004, 0),
-        label(book, f"{name}_face", (0.0, front - 0.0003, (PIPETTE_BOTTOM + top) / 2), (PIPETTE_W - 0.003, PIPETTE_H - 0.003), face, 0),
-        rbox(book, f"{name}_vent", (-half + 0.004, front + 0.004, top - 0.001), (half - 0.004, back - 0.004, top + 0.0012), "graphite", 0.0008, 0),
-        rbox(book, f"{name}_foot", (-half + 0.002, front + 0.002, PIPETTE_BOTTOM - 0.004), (half - 0.002, back - 0.002, PIPETTE_BOTTOM + 0.001), "graphite", 0.0015, 0),
+    lip = 0.0006
+    parts = [
+        rbox(book, f"{name}_housing", (left, front + lip, PIPETTE_BOTTOM), (right, back, top), "aluminum", 0.004, 0),
+        label(book, f"{name}_face", (cx, front + lip / 2, (PIPETTE_BOTTOM + top) / 2),
+              (right - left - 0.004, PIPETTE_H - 0.003), face, 0),
+        rbox(book, f"{name}_vent", (left + 0.004, front + 0.004, top - 0.001),
+             (right - 0.004, back - 0.004, top + 0.0012), "graphite", 0.0008, 0),
+        rbox(book, f"{name}_foot", (left + 0.002, front + 0.002, PIPETTE_BOTTOM - 0.004),
+             (right - 0.002, back - 0.002, PIPETTE_BOTTOM + 0.001), "graphite", 0.0015, 0),
     ]
+    for i in range(7):
+        y = front + 0.009 + i * 0.006
+        parts.append(rbox(book, f"{name}_vent_slot_{i}", (left + 0.009, y, top + 0.001),
+                          (right - 0.009, y + 0.003, top + 0.0016), "recess", 0.0002, 0))
+    return parts
 
 
 def _joint(tool: Tool, z_range: str) -> str:
@@ -1457,11 +1465,11 @@ def gripper_body(book: AssetBook, z_range: str, jaw_f_range: str, jaw_b_range: s
 
     tool = TOOL_BY_NAME["gripper"]
     w = GRIPPER_W
-    front, back = GRIPPER_FRONT, MOUNT_Y
+    front, back = GRIPPER_FRONT, EXTENSION_Y
     base_lo, base_hi = 0.070, 0.106
     top = PIPETTE_BOTTOM + PIPETTE_H
     z_notch, fillet = 0.205, 0.016
-    yn = back - 0.030
+    yn = back - 0.017
     corner = [(yn, z_notch - fillet), (yn, z_notch), (yn + fillet, z_notch)]
     corner += arc((yn + fillet, z_notch - fillet), fillet, 90, 180)[1:-1]
     side = w / 2

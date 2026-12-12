@@ -146,6 +146,8 @@ def run(p):
             self.assertAlmostEqual(sum(planned.keys[-1].state.wells[(plate.key, f'{row}1')].values()), 10)
         # A chute wall moved into the gantry path must be an actual obstacle.
         wall = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, 'waste_chute_wall_front')
+        self.assertEqual(mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, 'slot_D3_bl_guide'), -1)
+        self.assertGreaterEqual(mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, 'flange_D3'), 0)
         carriage = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, 'carriage_block')
         scene.at(0)
         scene.model.geom_pos[wall] = scene.data.geom_xpos[carriage]

@@ -1,4 +1,4 @@
-"""Appearance mesh for the official Flex PCR adapter.
+"""Appearance mesh for the official Flex PCR adapter and 96-well aluminum block.
 
 The adapter definition is also the source of truth for its footprint, well
 centres, hole diameter and hole depth.  This module deliberately owns only
@@ -18,7 +18,7 @@ from sim.tube_rack_assets import write_insert
 
 
 MM = 0.001
-LOAD_NAME = "opentrons_96_pcr_adapter"
+METAL_INSERTS = {"opentrons_96_pcr_adapter", "opentrons_96_well_aluminum_block"}
 
 
 def _hide_proxy(geom: str) -> str:
@@ -29,16 +29,16 @@ def _hide_proxy(geom: str) -> str:
     return geom.replace("<geom ", '<geom group="3" ', 1)
 
 
-def pcr_adapter_geoms(
+def metal_insert_geoms(
     key: str,
     labware,
     proxy_geoms: Sequence[str],
     book: flex_shell.AssetBook,
 ) -> list[str] | None:
-    """Return the detailed appearance for exactly ``opentrons_96_pcr_adapter``.
+    """Build a recessed plate for supported solid metal inserts.
 
     ``labware`` is the parsed Opentrons definition, not a second hand-written
-    dimensions table.  The official definition is 111 x 75 x 13.85 mm and
+    dimensions table.  The PCR adapter is 111 x 75 x 13.85 mm and
     places 96 circular 5.64 mm wells from z=1.85 to z=13.85 mm.  We derive all
     of those values below so a definition update cannot silently move the
     visual holes away from the protocol coordinates.
@@ -49,7 +49,7 @@ def pcr_adapter_geoms(
     the silver insert supplies the rendered appearance.
     """
 
-    if labware.load_name != LOAD_NAME:
+    if labware.load_name not in METAL_INSERTS:
         return None
     wells = tuple(labware.wells.values())
     if len(wells) != 96 or any(w.shape != "circular" for w in wells):
@@ -109,8 +109,8 @@ def pcr_adapter_geoms(
     except ValueError:  # Unsupported spacing in a custom definition.
         return None
 
-    # The 1.85 mm lower web has the same rounded perimeter as the physical
-    # aluminium adapter.  Above it, write_insert supplies the complete metal
+    # The lower web has the same rounded perimeter as the
+    # aluminium insert.  Above it, write_insert supplies the complete metal
     # plate, 96 recessed openings and their inner walls up to the definition's
     # zDimension.
     geoms.append(
@@ -153,7 +153,7 @@ def pcr_adapter_geoms(
         0.8 * MM,
     )
     frame = book.extrusion(
-        f"adapter_frame_{width_mm:g}_{depth_mm:g}_{hole_depth:g}",
+        f"adapter_frame_{width_mm:g}_{depth_mm:g}_{bottom:g}_{top:g}",
         outer,
         inner,
         2,

@@ -155,7 +155,7 @@ def write_view(plan, scene, folder: Path, *, camera_pose=None, timed_geoms=False
                 "type": kind,
                 "mesh": mesh_index,
                 "size": _nums(bind_size[gid]),
-                "pos": _nums(bind_pos[gid]),
+                "pos": _nums(bind_pos[gid], 6),
                 "quat": _nums(model.geom_quat[gid]),
                 "rgba": _nums(rgba, 3),
                 "tex": _texture_index(model, matid, textures),
@@ -176,7 +176,7 @@ def write_view(plan, scene, folder: Path, *, camera_pose=None, timed_geoms=False
             {
                 "t": round(float(key.t), 4),
                 "bodies": {
-                str(body): _nums(np.concatenate([xpos[body], np.asarray(xmat[body]).reshape(-1)]))
+                str(body): _nums(np.concatenate([xpos[body], np.asarray(xmat[body]).reshape(-1)]), 6)
                 for body in moving
             },
                 "dyn": [
@@ -209,7 +209,7 @@ def write_view(plan, scene, folder: Path, *, camera_pose=None, timed_geoms=False
         "geoms": geoms,
         "frames": frames,
         "home": {
-            str(body): _nums(np.concatenate([x0[body], np.asarray(m0[body]).reshape(-1)]))
+            str(body): _nums(np.concatenate([x0[body], np.asarray(m0[body]).reshape(-1)]), 6)
             for body in range(model.nbody)
         },
     }
