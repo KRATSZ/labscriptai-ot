@@ -52,6 +52,18 @@ class RegistryTests(unittest.TestCase):
         self.assertIsNone(decide(candidates(cat, {"hue": None}, 6, 66)))
         self.assertIsNone(decide(candidates(cat, {"hue": None}, 12, 90)))
 
+    def test_register_existing_mesh_by_definition_only(self):
+        self.write(
+            "scene", {"entities": [{"load_name": "novel", "body_id": 17, "size_mm": [128, 86, 65]}]}
+        )
+        self.write("view", {"geoms": [{"body": 17, "rgba": [0.7, 0.1, 0.1, 1]}]})
+        self.assertEqual(load_catalog(self.root), {})
+        self.write("definitions/any_filename", definition("novel"))
+        cat = load_catalog(self.root)
+        self.assertEqual(cat["novel"]["body"], 17)
+        self.assertEqual(decide(candidates(cat, {"hue": 2}, 12, 65)), "novel")
+        self.assertIsNone(decide(candidates(cat, {"hue": 120}, 12, 65)))
+
     def test_duplicate_geometry_and_bad_lattice(self):
         self.write("definitions/a", definition("a"))
         self.write("definitions/b", definition("b"))

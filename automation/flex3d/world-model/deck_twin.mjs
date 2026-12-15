@@ -9,7 +9,7 @@ if(twin){
     version.style.cssText='font-size:16px;font-weight:500;color:#86e5ce'
     document.querySelector('h1').append(version)
   }
-  $('source').textContent=live?'相机待机 · 点击连接后开始观测':'现场采样回放 · 停留时间已缩短'
+  $('source').textContent=live?'相机待机 · 点击连接后开始观测':frames[0]?.span_ms==null?'历史照片复核 · 未验证同步':'现场采样回放 · 停留时间已缩短'
   const aside=document.querySelector('aside')
   aside.insertAdjacentHTML('afterbegin','<div id="photos"><button data-k="top">顶视</button><button data-k="side">右侧</button><button data-k="front">近景</button></div><img hidden alt="同组相机原图" id="photo">')
   $('tracks').insertAdjacentHTML('afterend','<div id="zones"></div>')
@@ -160,9 +160,9 @@ if(twin){
     $('depth').checked=false
     $('rings').checked=false
     $('choose').options[0].textContent='自动匹配'
-    notes[0].textContent='绿色为本帧定位，灰色设备按现场确认的位置显示。待核表示变化或遮挡。青色轮廓为待确认物件的实测边缘。'
+    notes[0].textContent='绿色为本帧定位，灰色设备按现场确认的位置显示。待核表示变化或遮挡。待认物件显示有观测支持的孔心或边缘。'
   }
-  notes[1].textContent='拖动旋转，滚轮缩放。型号按物品库推断，手选外形只用于对照。缺少精细模型时按定义绘制近似轮廓。'
+  notes[1].textContent='拖动旋转，滚轮缩放。型号由物品库推断，架高可来自定义。手选仅作对照，≈ 表示按定义近似绘制。'
   const prototypes=new Map()
   function geometry(spec){
     if(spec.part)return part(spec.part)
@@ -277,7 +277,7 @@ if(twin){
     image()
     if(i!=null){
       $('slider').value=i
-      $('time').textContent=((f.time_ms-frames[0].time_ms)/1000).toFixed(1)+' 秒 · '+(i+1)+' / '+frames.length
+      $('time').textContent=(f.span_ms==null?'':((f.time_ms-frames[0].time_ms)/1000).toFixed(1)+' 秒 · ')+(i+1)+' / '+frames.length
     }
     const pose=f?.board,grids=f?.arrays||[]
     const labels=new Map()
@@ -327,7 +327,7 @@ if(twin){
       const unresolved=!labels.has(g)
       const edges=($('depth').checked||unresolved)?g.edges||[]:[]
       for(let i=0;i<edges.length;i+=2)edgePoints.push([Math.round(x)+edges[i],Math.round(y)+edges[i+1],z])
-      for(const index of g.cells){
+      if(unresolved||$('rings').checked)for(const index of g.cells){
         const dx=(index%n+.5-n/2)*108/n,dy=(n/3-.5-Math.floor(index/n))*108/n
         centers.push([x+dx*u-dy*v,y+dx*v+dy*u,z+1])
       }
@@ -335,7 +335,7 @@ if(twin){
     }
     for(const [key,obj] of active)if(!visible.has(key)){scene.remove(obj);active.delete(key)}
     points(contours,edgePoints)
-    points(holes,$('rings').checked?centers:[])
+    points(holes,centers)
     $('count').textContent=f?(f.points_mm.length+' 个匹配点'):''
     $('sync').textContent=f?(f.span_ms==null?'历史照片 · 未测同步差':'帧差 '+f.span_ms.toFixed(1)+' ms')+(f.hz?'　'+f.hz.toFixed(1)+' 组/秒':''):''
     $('tracks').textContent=pose?pose.slot+' 标定板 · '+pose.views+' 路定位':Object.keys(catalog).length?(f?'已定位 '+labels.size+' 件 · 固定设备作参照':'等待相机观测'):'标定板未定位'

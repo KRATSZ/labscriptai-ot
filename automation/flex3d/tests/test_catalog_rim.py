@@ -9,6 +9,7 @@ if AVAILABLE:
     import cv2 as cv
     from deck_calibration import VIEWS
     from deck_rim import RimVerifier
+    from deck_twin import unambiguous
 
 
 @unittest.skipUnless(AVAILABLE, "Requires OpenCV and SciPy")
@@ -38,6 +39,11 @@ class RimVerifierTests(unittest.TestCase):
             self.assertLess(abs((g["yaw"] - angle + 90) % 180 - 90), 2)
             self.assertNotIn("model", g)
             self.assertEqual(g["height_source"], "definition")
+
+    def test_conflicting_projections_defer_to_depth(self):
+        a, b, c = ({"center": point} for point in ([180, 150, 60], [183, 150, 65], [183, 245, 65]))
+        self.assertEqual(unambiguous([a, b, c]), [c])
+        self.assertEqual(unambiguous([c, a]), [c, a])
 
     def test_single_view_is_not_a_position(self):
         views = dict.fromkeys(VIEWS, np.zeros_like(self.im))

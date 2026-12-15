@@ -81,16 +81,29 @@ class Changes:
         return result
 
 
+def unambiguous(fits):
+    """Leave overlapping height hypotheses to independent depth estimation."""
+    return [
+        g
+        for g in fits
+        if not any(
+            other is not g
+            and np.linalg.norm(np.asarray(other["center"][:2]) - g["center"][:2]) < 58
+            for other in fits
+        )
+    ]
+
+
 class Twin:
     def __init__(self, profile, scene, references=None, empty=(), anchors=None, catalog=None):
         self.cams = {k: Camera(**profile["cameras"][k]) for k in VIEWS}
         self.catalog = catalog or {}
         # Share a single metric projection across all items with the same
-        # inset appearance and mounting height. A fit is not a model ID.
+        # rack dimensions. A fit is not a model ID.
         sizes = {
             tuple(spec["size"])
             for spec in self.catalog.values()
-            if spec.get("finish") == "dark" and spec["cols"] == 12 and not spec["support_mm"]
+            if spec.get("volume") and spec["cols"] == 12 and not spec["support_mm"]
         }
         self.rims = [RimVerifier(self.cams, size) for size in sorted(sizes)]
         self.extent = profile["board_mm"]
@@ -172,7 +185,7 @@ class Twin:
             local = (cloud - board["center"]) @ np.asarray(board["rotation"]).T
             cloud = cloud[~(abs(local) < [*((np.array(self.extent) / 2) + 6), 10]).all(1)]
         verified = [g for fit in fits for g in fit.result()]
-        arrays = self.arrays.find(images, cloud, candidates.result(), verified)
+        arrays = self.arrays.find(images, cloud, candidates.result(), unambiguous(verified))
         if color is not None:
             top = color.result()
             M = self.transforms["top"]

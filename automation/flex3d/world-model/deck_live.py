@@ -248,6 +248,30 @@ class Bridge:
                 self.running = False
 
 
+def snapshot(config, folder, output):
+    """Recheck the same local photos across catalog changes, without capture."""
+    if output.exists():
+        raise FileExistsError(output)
+    buffers = {k: (folder / (k + ".jpg")).read_bytes() for k in VIEWS}
+    model, _, export = from_config(config)
+    try:
+        warp = Comparison(model.cams)
+        # A static photo set has no capture timestamps. Do not claim sync.
+        frame = model.observe(dict.fromkeys(VIEWS, 0), buffers)
+        frame["span_ms"] = None
+        frame["photos"] = {k: thumbnail(v) for k, v in buffers.items()}
+        frame["aligned"] = {
+            k: comparison_frame(warp, k, image, model.transforms[k]) for k, image in buffers.items()
+        }
+        package(output, export, [frame], twin="replay", comparison=warp.geometry)
+        return [
+            {key: g.get(key) for key in ("slot", "model", "status", "center", "height_source")}
+            for g in frame["arrays"]
+        ]
+    finally:
+        model.close()
+
+
 def serve(config, port):
     cv.setNumThreads(2)
     model, profile, export = from_config(config)
@@ -320,5 +344,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path)
     parser.add_argument("--port", type=int, default=8928)
+    parser.add_argument("--snapshot", type=Path, metavar="DIRECTORY")
+    parser.add_argument("--output", type=Path, metavar="HTML")
     args = parser.parse_args()
-    serve(args.config, args.port)
+    if args.snapshot and args.output:
+        print(json.dumps(snapshot(args.config, args.snapshot, args.output), indent=2))
+    elif args.snapshot or args.output:
+        parser.error("--snapshot and --output must be supplied together")
+    else:
+        serve(args.config, args.port)
