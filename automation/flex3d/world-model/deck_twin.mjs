@@ -272,7 +272,18 @@ if(twin){
     $('zones').append(el)
     return el
   })
-  twinShow=(f,i)=>{
+  // The watchdog can run immediately after a slow software WebGL draw.
+  // Hide stale pixels and clear all observations immediately. Defer drawing
+  // the empty stage briefly so an identical fresh pose can reuse the canvas.
+  let pendingClear
+  const drawScene=draw
+  draw=cam=>{
+    clearTimeout(pendingClear)
+    lastPose=null
+    drawScene(cam)
+    renderer.domElement.style.visibility=''
+  }
+  twinShow=(f,i,suspend=false)=>{
     current=f
     image()
     if(i!=null){
@@ -352,10 +363,17 @@ if(twin){
     if(f?.surfaces?.length)$('events').textContent+='　变化点 '+f.surfaces.map(g=>g.slot+' ('+g.center.join(', ')+')').join(' · ')
     // Keep refreshing the real images and telemetry. A stationary CAD scene
     // needs a new GPU draw only when a pose, selection or overlay changes.
-    const stamp=live&&bin&&!pose&&!$('depth').checked&&!$('rings').checked
-      ? JSON.stringify([bin.visible,flat.visible,[...chosen],grids.map(g=>[g.id,g.center,g.yaw,labels.get(g)])])
+    if(suspend && lastPose!==null){
+      renderer.domElement.style.visibility='hidden'
+      pendingClear=setTimeout(render,250)
+      return
+    }
+    clearTimeout(pendingClear)
+    const stamp=live&&bin&&!pose&&labels.size===grids.length&&!$('depth').checked&&!$('rings').checked
+      ? JSON.stringify([bin.visible,flat.visible,[...chosen],grids.map(g=>[chosen.get(String(g.id))||g.model,g.center,g.yaw])])
       : null
     if(stamp===null||stamp!==lastPose||edgePoints.length)render()
+    renderer.domElement.style.visibility=''
     lastPose=stamp
   }
   $('target').onchange=()=>{options();$('result').textContent=''}
@@ -370,7 +388,7 @@ if(twin){
     document.querySelector('nav').insertAdjacentHTML('afterbegin','<button id="run">连接相机</button>')
     let running=false,epoch=0,seq=-1,received=0
     function clear(message){
-      if(current)twinShow(null)
+      if(current)twinShow(null,undefined,running)
       $('source').textContent=message
     }
     async function update(id){
