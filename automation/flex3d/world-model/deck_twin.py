@@ -1,0 +1,245 @@
+"""Camera-only Flex scene estimates. No equipment interface or state writes."""
+
+from concurrent.futures import ThreadPoolExecutor
+from time import perf_counter
+
+import cv2 as cv
+import numpy as np
+from deck_alignment import Anchor
+from deck_arrays import Arrays
+from deck_calibration import VIEWS, Camera, corners
+from deck_catalog import annotate
+from deck_depth import Sweep, rectmap
+from deck_evidence import Evidence, changed_surfaces
+from deck_fiducial import board_pose
+from deck_rim import RimVerifier
+
+
+class Changes:
+    """Compare actual reference views, including occupied slots.
+
+    Only slots explicitly surveyed empty may yield a removal. Neither a missing
+    camera nor lack of texture is positive evidence of an empty footprint.
+    """
+
+    def __init__(self, cams, slots, references, empty):
+        self.maps = {}
+        self.baseline = {}
+        self.empty = set(empty)
+        self.memory = {}
+        x, y = np.meshgrid(np.arange(-58, 59, 3), np.arange(-37, 38, 3))
+        self.names = list(slots)
+        for k, c in cams.items():
+            centers = np.array(list(slots.values()))[:, :2].T[:, :, None, None]
+            u, v = centers
+            self.maps[k] = rectmap(c, x + u, y + v, 0)
+            uv = self.maps[k][0].reshape(len(slots), -1, 2)
+            valid = ((uv >= 3) & (uv < np.array(c.size) - 3)).all(axis=2)
+            for i, name in enumerate(slots):
+                if not valid[i].all():
+                    self.empty.discard(name)
+            table = {tag: self.sample(k, views[k]) for tag, views in references.items()}
+            self.baseline[k] = np.stack(
+                [table[name if name in table else "default"][i] for i, name in enumerate(slots)]
+            )
+
+    def sample(self, key, im):
+        return cv.remap(im, *self.maps[key], cv.INTER_LINEAR).reshape(len(self.names), -1)
+
+    def compare(self, images, t):
+        ratios = np.array(
+            [(cv.absdiff(self.sample(k, images[k]), self.baseline[k]) > 38).mean(1) for k in VIEWS]
+        ).T
+        return self.update(t, ratios)
+
+    def update(self, t, ratios):
+        result = {}
+        for name, r in zip(self.names, ratios):
+            state = (
+                "different"
+                if r[0] > 0.14 and max(r[1:]) > 0.10
+                else ("baseline" if max(r) < 0.055 else "uncertain")
+            )
+            prev = self.memory.get(name)
+            if not prev or not 0 < t - prev["time"] <= 500:
+                prev = {"time": t, "phase": "", "since": t, "changed": False}
+            if prev["phase"] != state:
+                prev.update(phase=state, since=t)
+            if t - prev["since"] >= 350:
+                if state == "different":
+                    prev.update(changed=True)
+                if state == "baseline" and prev["changed"]:
+                    prev.update(changed=False, returned=t)
+            prev["time"] = t
+            self.memory[name] = prev
+            if state == "different" and prev["changed"]:
+                result[name] = "added" if name in self.empty else "changed"
+            elif state == "baseline" and t - prev.get("returned", -1e9) < 2000:
+                result[name] = "cleared" if name in self.empty else "restored"
+            elif state != "baseline" or prev["changed"]:
+                result[name] = "uncertain"
+        return result
+
+
+class Twin:
+    def __init__(self, profile, scene, references=None, empty=(), anchors=None, catalog=None):
+        self.cams = {k: Camera(**profile["cameras"][k]) for k in VIEWS}
+        self.catalog = catalog or {}
+        # Share a single metric projection across all items with the same
+        # inset appearance and mounting height. A fit is not a model ID.
+        sizes = {
+            tuple(spec["size"])
+            for spec in self.catalog.values()
+            if spec.get("finish") == "dark" and spec["cols"] == 12 and not spec["support_mm"]
+        }
+        self.rims = [RimVerifier(self.cams, size) for size in sorted(sizes)]
+        self.extent = profile["board_mm"]
+        self.slots = {k: v["center_mm"] for k, v in scene["deck"]["slot_centers"].items()}
+        self.anchors = {k: Anchor(v) for k, v in anchors.items()} if anchors else {}
+        self.transforms = {}
+        if self.anchors and references:
+            references = {
+                tag: {k: self.anchors[k].apply(im)[0] for k, im in views.items()}
+                for tag, views in references.items()
+            }
+        # Check live drift relative to the reviewed camera shift. Background
+        # images above were captured before it. Still fit the full transform
+        # from current evidence; never add a constant shift to the observations.
+        for k, delta in profile.get("reviewed_shift_px", {}).items():
+            shift = np.asarray(delta, float)
+            if shift.shape != (2,) or not np.isfinite(shift).all() or np.linalg.norm(shift) > 12:
+                raise ValueError("Invalid camera reference shift")
+            self.anchors[k].reference_shift = shift
+        self.sweep = Sweep(self.cams)
+        self.arrays = Arrays(self.cams)
+        self.references = references
+        self.evidence = Evidence()
+        self.changes = Changes(self.cams, self.slots, references, empty) if references else None
+        self.pool = ThreadPoolExecutor(4)
+        self.last = None
+
+    def close(self):
+        self.pool.shutdown()
+        self.sweep.close()
+
+    def slot(self, c):
+        xy = np.asarray(c[:2])
+        best = min(self.slots, key=lambda k: np.linalg.norm(xy - self.slots[k][:2]))
+        return best if (abs(xy - self.slots[best][:2]) < [82, 53.5]).all() else "跨区"
+
+    def decode(self, k, data):
+        im = cv.imdecode(np.frombuffer(data, np.uint8), cv.IMREAD_GRAYSCALE)
+        if im is None or im.shape[::-1] != self.cams[k].size:
+            raise ValueError(f"{k} frame format changed")
+        return (im, *self.anchors[k].apply(im)) if self.anchors else (im, im, None)
+
+    def detect(self, k, raw, M):
+        hits = corners(raw)
+        if M is None:
+            return hits
+        return {i: M[:, :2] @ point + M[:, 2] for i, point in hits.items()}
+
+    def observe(self, times, buffers):
+        start = perf_counter()
+        if (
+            set(times) != set(VIEWS)
+            or not np.isfinite(list(times.values())).all()
+            or np.ptp(list(times.values())) > 50
+        ):
+            raise ValueError("Missing or unsynchronized views")
+        if self.last and any(times[k] <= self.last[k] for k in VIEWS):
+            raise ValueError("Capture timestamps must increase")
+        frames = dict(zip(VIEWS, self.pool.map(self.decode, VIEWS, [buffers[k] for k in VIEWS])))
+        images = {k: v[1] for k, v in frames.items()}
+        self.transforms = {k: v[2] for k, v in frames.items()}
+        tasks = {k: self.pool.submit(self.detect, k, v[0], v[2]) for k, v in frames.items()}
+        if self.last and times["top"] - self.last["top"] > 500:
+            self.arrays.last = []
+        fits = [
+            self.pool.submit(rim.find, images, 3 * (self.arrays.step % 60)) for rim in self.rims
+        ]
+        color = (
+            self.pool.submit(cv.imdecode, np.frombuffer(buffers["top"], np.uint8), cv.IMREAD_COLOR)
+            if self.catalog
+            else None
+        )
+        candidates = self.pool.submit(self.arrays.prepare, images)
+        cloud = self.sweep.cloud(images)
+        hits = {k: f.result() for k, f in tasks.items()}
+        board = board_pose(hits, self.cams, self.extent)
+        if board:
+            board["slot"] = self.slot(board["center"])
+            local = (cloud - board["center"]) @ np.asarray(board["rotation"]).T
+            cloud = cloud[~(abs(local) < [*((np.array(self.extent) / 2) + 6), 10]).all(1)]
+        verified = [g for fit in fits for g in fit.result()]
+        arrays = self.arrays.find(images, cloud, candidates.result(), verified)
+        if color is not None:
+            top = color.result()
+            M = self.transforms["top"]
+            if M is not None:
+                top = cv.warpAffine(top, M, top.shape[:2][::-1])
+            annotate(self.catalog, arrays, self.cams["top"], top)
+        for g in arrays:
+            g["slot"] = self.slot(g["center"])
+        t = times["top"]
+        changes = self.changes.compare(images, t) if self.changes else {}
+        surfaces = []
+        if self.references:
+            support = [(c, images[k], self.references["default"][k]) for k, c in self.cams.items()]
+            surfaces = changed_surfaces(cloud, support, arrays, board)
+            # Do not turn the exposed patch beneath a moved target into a new object.
+            surfaces = [
+                g
+                for g in surfaces
+                if self.slot(g["center"]) in changes
+                and changes[self.slot(g["center"])] in ("added", "changed")
+            ]
+            for g in surfaces:
+                g["slot"] = self.slot(g["center"])
+        if self.last is None:
+            self.evidence.active.clear()
+        shown, lost = self.evidence.update(t, arrays + surfaces, changes)
+        arrays = [g for g in shown if g["cols"]]
+        surfaces = [g for g in shown if not g["cols"]]
+        self.last = dict(times)
+        return {
+            "lost": lost,
+            "surfaces": surfaces,
+            "time_ms": t,
+            "span_ms": max(times.values()) - min(times.values()),
+            "board": board,
+            "arrays": arrays,
+            "changes": changes,
+            "tracks": [],
+            "events": [],
+            "review": True,
+            "points_mm": cloud.tolist(),
+            "compute_ms": round((perf_counter() - start) * 1000, 1),
+        }
+
+
+class Comparison:
+    """Undistorted image and matching pinhole projection, cropped around deck."""
+
+    def __init__(self, cams):
+        self.maps = {}
+        self.geometry = {}
+        w, h = 880, 660
+        for k, c in cams.items():
+            center = c.R @ np.array([228, 204, 20]) + c.t
+            focal = center[2] * 1.35
+            px, py = np.array([w / 2, h / 2]) - focal * center[:2] / center[2]
+            K = np.array([[focal, 0, px], [0, focal, py], [0, 0, 1]])
+            self.maps[k] = cv.initUndistortRectifyMap(c.K, c.dist, None, K, (w, h), cv.CV_16SC2)
+            self.geometry[k] = {
+                "eye": c.eye.tolist(),
+                "R": c.R.tolist(),
+                "f": focal,
+                "px": px,
+                "py": py,
+                "width": w,
+                "height": h,
+            }
+
+    def warp(self, k, image):
+        return cv.remap(image, *self.maps[k], cv.INTER_LINEAR)

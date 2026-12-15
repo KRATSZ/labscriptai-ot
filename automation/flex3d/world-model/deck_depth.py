@@ -1,0 +1,85 @@
+"""Horizontal plane sweep in deck millimetres. No empty-scene or slot priors.
+Compare texture with zero-mean normalized cross-correlation. The output consists
+of candidate points, not a watertight surface or evidence of an empty region.
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import cv2 as cv
+import numpy as np
+from deck_calibration import VIEWS
+
+
+def rectmap(c, x, y, z):
+    xyz = np.stack(np.broadcast_arrays(x, y, z), axis=-1)
+    uv = c.project(xyz.reshape(-1, 3)).reshape(-1, x.shape[-1], 2)
+    return cv.convertMaps(uv.astype("f"), None, cv.CV_16SC2)
+
+
+def box(a):
+    return cv.boxFilter(a, -1, (7, 7), normalize=True)
+
+
+def stats(im, m):
+    a = cv.remap(im, *m, cv.INTER_LINEAR, borderMode=cv.BORDER_REPLICATE).astype("f")
+    mean = box(a)
+    std = cv.sqrt(cv.max(box(a * a) - mean * mean, 0))
+    return a, mean, std
+
+
+def ncc(left, right):
+    a, b, c = left
+    d, e, f = right
+    return (box(a * d) - b * e) / cv.max(c * f, 55)
+
+
+class Sweep:
+    def __init__(self, cams):
+        self.xyz = np.arange(-12, 470, 3), np.arange(440, -16, -3), np.arange(0, 124, 3)
+        x, y, z = self.xyz
+        self.maps = {
+            k: rectmap(c, x, y[:, None], z[:, None, None]) for k in VIEWS for c in [cams[k]]
+        }
+        self.valid = {}
+        for k, (uv, frac) in self.maps.items():
+            w, h = cams[k].size
+            self.valid[k] = cv.inRange(uv, (7, 7), (w - 8, h - 8))
+        self.pool = ThreadPoolExecutor(3)
+
+    def cloud(self, ims):
+        x, y, z = self.xyz
+        dims = (len(z), len(y), len(x))
+        proc = self.pool
+        a, b, c = proc.map(stats, [ims[k] for k in VIEWS], self.maps.values())
+        left = proc.submit(ncc, a, b)
+        r = ncc(a, c)
+        l = left.result()
+        l[self.valid["side"] == 0] = 0
+        r[self.valid["front"] == 0] = 0
+        s = (cv.max(l, r) + cv.max(cv.min(l, r), 0) * 0.25).reshape(dims)
+        s.reshape(l.shape)[self.valid["top"] == 0] = 0
+        s[:, :4] = 0
+        s[:, -4:] = 0
+        ix = np.argmax(s, 0)
+        yy, xx = np.indices(ix.shape)
+        best = s[ix, yy, xx]
+        # accept high, unique correlations on visible surfaces
+        for j in (-2, -1, 0, 1, 2):
+            s[np.clip(ix + j, 0, len(z) - 1), yy, xx] = 0
+        mask = (best > 0.83) & (best - s.max(0) > 0.10)
+        v = ix.astype("f") * mask
+        support = cv.boxFilter(mask.astype("f"), -1, (5, 5), normalize=False)
+        mean = cv.boxFilter(v, -1, (5, 5), normalize=False) / np.maximum(support, 1)
+        ok = (support >= 6) & (abs(mean - ix) < 1.6) & mask & (ix >= 2)
+        # Keep only coherent islands at a common height, not isolated specular peaks.
+        kept = np.zeros_like(ok)
+        for i in np.unique(ix[ok]):
+            if i < 3:
+                continue
+            region = (abs(ix.astype(np.int16) - i) <= 1) & ok
+            _count, labels, components, _ = cv.connectedComponentsWithStats(region.astype(np.uint8))
+            kept |= (ix == i) & region & (components[labels, cv.CC_STAT_AREA] >= 20)
+        return np.stack((x[xx[kept]], y[yy[kept]], z[ix[kept]]), 1)
+
+    def close(self):
+        self.pool.shutdown()

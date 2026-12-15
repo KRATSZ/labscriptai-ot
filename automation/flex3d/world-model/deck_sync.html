@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flex · 三维位置复核</title>
+<style>
+*{box-sizing:border-box}body{background:#10191e;color:#ecf5f6;font:18px/1.55 system-ui;margin:0}
+main{max-width:1550px;margin:auto;padding:clamp(14px,2.4vw,38px)}header,nav,.row{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+header,.row{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:20px}header{margin-bottom:22px}
+b,output{font-variant-numeric:tabular-nums;color:#86e5ce}#source,#warn{color:#ffd59a}
+section{display:grid;grid-template-columns:minmax(0,1fr) minmax(305px,27%);border:1px solid #374953;border-radius:16px;overflow:hidden}
+#stage{height:clamp(420px,62vh,840px);touch-action:none;min-width:0;background:#0d1519}
+canvas{width:100%;height:100%;display:block}aside{padding:22px;background:#18262c}
+p,footer{color:#b5c9d1;font-size:17px}article{padding:14px 0;border-bottom:1px solid #42535a}
+button{font:inherit;color:inherit;padding:7px 16px;border:1px solid #4b606a;border-radius:10px;background:#1b2c34;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#244742;border-color:#87e4d0}
+#play{background:#89e6d1;color:#0d2825;font-weight:650;min-width:100px}
+.playback{margin:18px 0}input{min-width:120px;flex:1;accent-color:#86e5ce;cursor:pointer}
+footer{margin-top:20px;font-size:15px}#warn,#events{margin-top:14px}
+@media(max-width:850px){section{grid-template-columns:1fr}#stage{height:50vh}aside{padding:16px}h1{font-size:23px}}
+[hidden]{display:none!important}
+.twin section{grid-template-columns:minmax(0,1fr) minmax(335px,30%)}
+.twin aside{padding:15px 18px}.twin #stage{height:auto;min-height:clamp(540px,65vh,810px);position:relative}
+.twin #stage canvas{position:absolute;inset:0}.twin #source{font-size:17px}
+.twin button{padding:5px 12px}.twin #tracks{font-variant-numeric:tabular-nums}
+.twin #warn,.twin #events{margin:5px 0;font-size:16px}
+#photo{display:block;width:100%;height:clamp(165px,24vh,320px);object-fit:contain;background:#091216;border-radius:8px;margin:8px 0}
+#photos{display:flex;gap:6px}#photos button{flex:1;font-size:16px}
+#run{background:#80e5cd;font-weight:700;color:#0c2525}#run[aria-pressed=true]{background:#ffcfa3}
+#zones{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:10px 0}
+#zones span{font-size:15px;text-align:center;padding:3px 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#22343e;border-radius:5px;color:#aec4ce}
+#zones .found{color:#91f4de;background:#194842}#zones .check{color:#ffce8b;background:#453526}
+#options{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px 0}
+#options input{min-width:0;width:18px;height:18px;vertical-align:middle}
+#options select{max-width:min(380px,79vw);font:inherit;background:#1b2c34;color:inherit;border:1px solid #4b606a;border-radius:6px;padding:4px}
+.twin footer{font-size:14px}.twin #count{font-size:16px}
+@media(max-width:900px){.twin section{grid-template-columns:1fr}.twin #stage{min-height:48vh}.twin #photo{height:220px}}
+#overlay{position:absolute;inset:0;object-fit:contain;width:100%;height:100%;pointer-events:none}
+#blend{position:absolute;left:4%;bottom:12px;width:92%;display:flex;gap:12px;background:#0e1922e6;align-items:center;color:white;padding:8px 16px;border-radius:12px}
+#blend input{width:auto}#blend span{white-space:nowrap}
+</style>
+<script type="importmap">__IMPORTS__</script></head>
+<body><main><header><div><h1>Flex · 三维位置复核</h1><div id="source"></div></div>
+<nav><button id="iso" aria-pressed="true">台面</button><button id="top">俯视</button><button id="side">侧视</button><button id="whole">整机</button></nav></header>
+<section><div id="stage"></div><aside><div class="row"><h2>当前观测</h2><b id="count"></b></div>
+<p id="sync"></p><div id="tracks"></div><div id="events"></div><div id="warn"></div></aside></section>
+<div class="row playback"><button id="play">播放</button><input aria-label="逐帧查看" id="slider" type="range" min="0" value="0"><output id="time"></output></div>
+<p>拖动旋转，滚轮缩放。位置为物体底面中心相对台面原点的毫米数。长轴方向每 180° 等价。类别由外形推断，编号仅代表跟踪轨迹。</p>
+<p>机身与机构仅作参考。失去观测时隐藏几何，三路都重新看见空背景后才确认移除。青色点为多视角匹配的候选点。</p>
+<footer>Gao, Yuan et al. “Autonomous Liquid-handling Robotics Scripting for Accessible and Responsible Protein Engineering.” bioRxiv, 2025. DOI 10.1101/2025.09.30.679666</footer>
+</main>
+<script type="application/json" id="payload">__PAYLOAD__</script>
+<script type="module">
+import * as THREE from 'three'
+import {createWorldScene} from 'flex/scene'
+const $=id=>document.getElementById(id)
+const {view,assets,templates,bodies,offset,frames,synthetic,twin}=JSON.parse($('payload').textContent)
+$('source').textContent=synthetic?'合成三路测试 · 非现场数据':'三路录像复核 · 非实时'
+for(const spec of Object.values(twin?.catalog||{})){
+  if(spec.swatch&&spec.body!=null)for(const g of view.geoms){
+    if(g.body===spec.body&&g.tex==null&&g.rgba[3]===1)g.rgba=[...spec.swatch,1]
+  }
+}
+const {scene,renderer,camera,controls,resize,setView}=await createWorldScene({stage:$('stage'),payload:view,assetUrl:assets})
+renderer.shadowMap.enabled=false
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5))
+controls.enableDamping=false
+let overrideCamera=null
+let draw=(viewpoint)=>renderer.render(scene,viewpoint)
+const render=()=>draw(overrideCamera?.()||camera)
+controls.addEventListener('change',render)
+new ResizeObserver(()=>{resize();render()}).observe($('stage'))
+const holders=new Map(scene.children.filter(o=>o.userData.bodyId!=null).map(o=>[o.userData.bodyId,o]))
+for(const id of bodies)holders.get(id).visible=false
+for(const name of ['planned-route','planned-route-pulse'])scene.getObjectByName(name).visible=false
+function angle(name){
+  if(overrideCamera)exitMatch()
+  for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',String(name===b.id))
+  setView(name==='whole'?'overview':'top')
+  if(name!=='whole'){
+    camera.position.set(...{iso:twin?[.17,-.57,.67]:[.44,-.72,.73],top:[.023,.125,twin ? .94 : 1.27],side:[1.20,.11,.29]}[name])
+    controls.target.set(.023,.127,.025)
+    camera.fov=32
+    camera.updateProjectionMatrix()
+  }
+  if(twin)for(const g of view.geoms)if(/^(bridge|carriage|pipette|gripper|door|window)/.test(g.body_name))holders.get(g.body).visible=name==='whole'
+  controls.update()
+  render()
+}
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>angle(b.id)
+angle('iso')
+const cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x75ffe4,size:.003}))
+scene.add(cloud)
+const active=new Map()
+const labels={plate:'孔板',tip_rack:'枪头架',reservoir:'储液槽',labware:'耗材'}
+function show(i){
+  const f=frames[i]
+  if(twin)return twinShow(f,i)
+  $('slider').value=i
+  $('time').textContent=((f.time_ms-frames[0].time_ms)/1000).toFixed(2)+' 秒 · '+(i+1)+' / '+frames.length
+  $('sync').textContent=f.span_ms==null?'缺少同步帧 · 暂停更新':'校正后帧差 '+f.span_ms.toFixed(1)+' 毫秒'
+  $('tracks').replaceChildren()
+  const visible=new Set()
+  for(const tr of f.tracks){
+    const spec=templates[tr.model], seen=tr.status==='observed'
+    const [x,y,z,yaw]=tr.pose
+    if(spec&&seen){
+      const key=tr.id+'/'+tr.model
+      visible.add(key)
+      if(!active.has(key)){
+        const obj=holders.get(spec.body).clone()
+        obj.name='track-'+tr.id
+        obj.visible=true
+        scene.add(obj)
+        active.set(key,obj)
+      }
+      const obj=active.get(key)
+      obj.matrix.makeTranslation((offset[0]+x)/1000,(offset[1]+y)/1000,(offset[2]+z)/1000)
+        .multiply(new THREE.Matrix4().makeRotationZ(yaw*Math.PI/180))
+        .multiply(new THREE.Matrix4().makeTranslation(-spec.size[0]/2000,-spec.size[1]/2000,0))
+      obj.matrixWorldNeedsUpdate=true
+    }
+    const card=document.createElement('article'),title=document.createElement('b'),pose=document.createElement('p')
+    title.textContent='#'+tr.id+'　'+(spec?(labels[spec.kind]||'耗材')+'候选':'类别待核对')
+    pose.textContent=seen?[x,y,z].map(v=>v.toFixed(1)).join('，')+' mm · '+((yaw%180+180)%180).toFixed(1)+'°':'不可见 · 保留编号'
+    card.append(title,pose)
+    $('tracks').append(card)
+  }
+  for(const [key,obj] of active)if(!visible.has(key)){scene.remove(obj);active.delete(key)}
+  cloud.geometry.dispose()
+  cloud.geometry=new THREE.BufferGeometry()
+  cloud.geometry.setAttribute('position',new THREE.Float32BufferAttribute(f.points_mm.flatMap(p=>p.map((v,i)=>(v+offset[i])/1000)),3))
+  cloud.visible=f.points_mm.length>0
+  $('count').textContent=visible.size+' 件已匹配'
+  $('warn').textContent=f.review?'存在未确认的变化，请核对物品或遮挡。':''
+  $('events').textContent=f.events.map(([e,id])=>({added:'新增',removed:'移除',reappeared:'重现'})[e]+' #'+id).join(' · ')
+  render()
+}
+let timer,first=true
+function stop(){clearTimeout(timer);timer=null;$('play').textContent='播放'}
+function next(i){
+  show(i)
+  if(i+1===frames.length)return stop()
+  timer=setTimeout(()=>next(i+1),twin?Math.min(950,frames[i+1].time_ms-frames[i].time_ms):frames[i+1].time_ms-frames[i].time_ms)
+}
+let twinShow,exitMatch
+__TWIN__
+if(twin?.mode!=='live'){
+$('slider').max=frames.length-1
+$('slider').oninput=()=>{first=false;stop();show(+$('slider').value)}
+$('play').onclick=()=>{
+  if(timer)return stop()
+  $('play').textContent='暂停'
+  const i=+$('slider').value
+  next(first||i===frames.length-1?0:i);first=false
+}
+show(synthetic?Math.floor(frames.length/3):0)
+}
+</script></body></html>

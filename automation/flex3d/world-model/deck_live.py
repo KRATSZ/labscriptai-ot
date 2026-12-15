@@ -1,0 +1,324 @@
+"""Opt-in, loopback-only bridge from the existing measurement service to Three.js."""
+
+import argparse
+import base64
+import json
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from queue import Empty, Full, Queue
+from tempfile import TemporaryDirectory
+from threading import Lock, Thread
+from time import monotonic, sleep
+from urllib.request import Request, urlopen
+
+import cv2 as cv
+import numpy as np
+from deck_calibration import VIEWS, Triplets
+from deck_catalog import load_catalog
+from deck_sync import package, read
+from deck_twin import Comparison, Twin
+
+
+def thumbnail(jpeg):
+    image = cv.imdecode(np.frombuffer(jpeg, np.uint8), cv.IMREAD_REDUCED_COLOR_2)
+    image = cv.resize(
+        image, (480, round(480 * image.shape[0] / image.shape[1])), interpolation=cv.INTER_AREA
+    )
+    return (
+        "data:image/jpeg;base64,"
+        + base64.b64encode(cv.imencode(".jpg", image, [cv.IMWRITE_JPEG_QUALITY, 80])[1]).decode()
+    )
+
+
+def comparison_frame(warp, k, data, M=None):
+    im = cv.imdecode(np.frombuffer(data, np.uint8), cv.IMREAD_COLOR)
+    if M is not None:
+        im = cv.warpAffine(im, M, im.shape[:2][::-1])
+    aligned = warp.warp(k, im)
+    raw = cv.imencode(".jpg", aligned, [cv.IMWRITE_JPEG_QUALITY, 85])[1]
+    return "data:image/jpeg;base64," + base64.b64encode(raw).decode()
+
+
+def from_config(config):
+    options = read(config)
+    export = Path(options["export"]).expanduser()
+    if not export.is_absolute():
+        export = config.parent / export
+    scene = read(export / "scene.json")
+    revision = options.get("revision")
+    if revision and scene.get("source", {}).get("revision") != revision:
+        raise ValueError("Unexpected model revision. Check the export before using the cameras.")
+    profile = read(config.parent / options["profile"])
+    refs = {
+        name: {k: cv.imread(str(config.parent / folder / (k + ".jpg")), 0) for k in VIEWS}
+        for name, folder in options.get("references", {}).items()
+    }
+    anchors = (
+        {k: cv.imread(str(config.parent / options["anchors"] / (k + ".jpg")), 0) for k in VIEWS}
+        if "anchors" in options
+        else None
+    )
+    return (
+        Twin(profile, scene, refs, options.get("empty", []), anchors, catalog=load_catalog(export)),
+        profile,
+        export,
+    )
+
+
+class Bridge:
+    def __init__(self, model, profile, journal=None):
+        self.model = model
+        self.comparison = Comparison(model.cams)
+        self.profile = profile
+        self.lock = Lock()
+        self.deadline = 0
+        self.phase = "待连接"
+        self.latest = None
+        self.running = False
+        self.index = 0
+        self.journal = journal
+        self.confirmed = {}
+
+    def confirm(self, item):
+        """Record an appearance example without tying the SKU to a deck slot."""
+        with self.lock:
+            if not self.latest or monotonic() - self.latest[0] >= 0.5 or not self.journal:
+                return False
+            frame = self.latest[1]
+            if not 0 <= frame["time_ms"] - item["stamp"] <= 500:
+                return False
+            g = next((a for a in frame["arrays"] if a["id"] == item["id"]), None)
+            name = item["model"]
+            spec = self.model.catalog.get(name)
+            if not g or not spec or spec["cols"] != g["cols"] or "appearance" not in g:
+                return False
+            if abs(spec["size"][2] + spec["support_mm"] - g["center"][2]) > 7:
+                return False
+            event = {
+                "model": name,
+                "appearance": g["appearance"],
+                "time_ms": frame["time_ms"],
+                "height": g["center"][2],
+                "height_source": g.get("height_source", "vision"),
+            }
+            with self.journal.open("a", encoding="utf8") as journal:
+                journal.write(json.dumps(event, allow_nan=False) + "\n")
+            self.confirmed[g["id"]] = event
+            return True
+
+    def apply_confirmations(self, frame):
+        # A lost track or conflicting geometry requires fresh confirmation.
+        retained = {}
+        for g in frame["arrays"]:
+            event = self.confirmed.get(g["id"])
+            if not event or abs(event["height"] - g["center"][2]) > 7:
+                continue
+            old = event["appearance"].get("hue")
+            new = g.get("appearance", {}).get("hue")
+            if (old is None) != (new is None) or (
+                old is not None and abs((old - new + 180) % 360 - 180) > 25
+            ):
+                continue
+            g.update(model=event["model"], status="confirmed")
+            retained[g["id"]] = event
+        self.confirmed = retained
+
+    def poll(self, last):
+        with self.lock:
+            self.deadline = monotonic() + 2
+            if not self.running:
+                self.running = True
+                self.phase = "连接三路相机中"
+                Thread(target=self.run, daemon=True).start()
+            if self.latest and monotonic() - self.latest[0] < 0.5:
+                received, frame = self.latest
+                return {
+                    "seq": self.index,
+                    "age": round(1000 * (monotonic() - received)),
+                    "frame": frame if self.index != last else None,
+                }
+            return {"wait": self.phase if self.phase != "采集中" else "未收到新同步帧"}
+
+    def watch(self, k, queue):
+        last = ""
+        while monotonic() < self.deadline:
+            try:
+                req = Request(
+                    "http://127.0.0.1:8927/frame/" + k,
+                    headers={"X-View": "local", "X-Seq": last, "X-Wait": "1"},
+                )
+                with urlopen(req, timeout=1.5) as response:
+                    if response.status != 200:
+                        sleep(0.08)
+                        continue
+                    h = response.headers
+                    if h["X-Device"] != self.profile["device_names"][k]:
+                        self.phase = "设备与标定记录不符，请核对相机"
+                        sleep(0.5)
+                        continue
+                    last = h["X-Seq"]
+                    stamp = int(h["X-Capture"])
+                    age = int(h["X-Age"])
+                    if stamp < 0 or not 0 <= age < 300:
+                        continue
+                    queue.put_nowait((k, stamp, (monotonic() - age / 1000, response.read())))
+            except Full:
+                continue
+            except (OSError, ValueError, KeyError, TypeError):
+                self.phase = "相机连接中断，正在重试"
+                sleep(0.25)
+
+    def run(self):
+        try:
+            queue = Queue(maxsize=10)
+            triplets = Triplets(self.profile["offset_ms"])
+            samples = deque(maxlen=60)
+            self.model.last = None
+            self.model.arrays.last = []
+            if self.model.changes:
+                self.model.changes.memory.clear()
+            with ThreadPoolExecutor(3) as pool:
+                jobs = [pool.submit(self.watch, k, queue) for k in VIEWS]
+                while monotonic() < self.deadline and not any(j.done() for j in jobs):
+                    try:
+                        row = queue.get(timeout=0.25)
+                    except Empty:
+                        continue
+                    # Drain pending frames before inference. A slow update must not
+                    # generate a growing backlog of old observations.
+                    rows = [row]
+                    while not queue.empty():
+                        rows.append(queue.get_nowait())
+                    resets = triplets.resets
+                    group = None
+                    for row in rows:
+                        pair = triplets.push(*row)
+                        if pair:
+                            group = pair
+                    if triplets.resets != resets:
+                        self.latest = None
+                        self.model.last = None
+                        self.model.arrays.last = []
+                        if self.model.changes:
+                            self.model.changes.memory.clear()
+                        samples.clear()
+                        continue
+                    if not group:
+                        continue
+                    times, items = group
+                    received = min(t for t, _ in items.values())
+                    if monotonic() - received > 0.28:
+                        continue
+                    jpg = {k: items[k][1] for k in VIEWS}
+                    try:
+                        frame = self.model.observe(times, jpg)
+                    except (ValueError, cv.error, np.linalg.LinAlgError) as exc:
+                        self.latest = None
+                        self.phase = "画面格式或几何异常，请复核机位"
+                        print(type(exc).__name__, str(exc)[:110], flush=True)
+                        continue
+                    frame["photos"] = dict(zip(VIEWS, self.model.pool.map(thumbnail, jpg.values())))
+                    frame["aligned"] = dict(
+                        zip(
+                            VIEWS,
+                            self.model.pool.map(
+                                lambda k, jpg=jpg: comparison_frame(
+                                    self.comparison, k, jpg[k], self.model.transforms[k]
+                                ),
+                                VIEWS,
+                            ),
+                        )
+                    )
+                    samples.append(monotonic())
+                    frame["hz"] = (
+                        round((len(samples) - 1) / (samples[-1] - samples[0]), 1)
+                        if len(samples) > 2
+                        else None
+                    )
+                    with self.lock:
+                        self.phase = "采集中"
+                        self.apply_confirmations(frame)
+                        self.index += 1
+                        self.latest = (received, frame)
+        finally:
+            with self.lock:
+                self.latest = None
+                self.running = False
+
+
+def serve(config, port):
+    cv.setNumThreads(2)
+    model, profile, export = from_config(config)
+    bridge = Bridge(model, profile, export / "confirmations.jsonl")
+    with TemporaryDirectory() as folder:
+        file = Path(folder) / "live.html"
+        package(file, export, [], twin="live", comparison=bridge.comparison.geometry)
+        page = file.read_bytes()
+    host = f"127.0.0.1:{port}"
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def send(self, kind, data):
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except ConnectionError:
+                pass
+
+        def do_GET(self):
+            if self.headers.get("Host") != host or self.path.partition("?")[0] != "/":
+                return self.send_error(404)
+            self.send("text/html; charset=utf-8", page)
+
+        def do_POST(self):
+            if (
+                self.headers.get("Host") != host
+                or self.headers.get("Origin") != "http://" + host
+                or self.path not in ("/observe", "/confirm")
+                or self.headers.get("X-View") != "local"
+            ):
+                return self.send_error(403)
+            if self.path == "/confirm":
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < size <= 1024:
+                        return self.send_error(400)
+                    payload = json.loads(self.rfile.read(size))
+                    if not isinstance(payload, dict) or not bridge.confirm(payload):
+                        return self.send_error(409)
+                except (ValueError, TypeError, KeyError):
+                    return self.send_error(400)
+                except OSError:
+                    return self.send_error(500)
+                return self.send("application/json", b'{"saved":true}')
+            try:
+                last = int(self.headers.get("X-Seq", "-1"))
+            except ValueError:
+                return self.send_error(400)
+            data = bridge.poll(last)
+            self.send(
+                "application/json",
+                json.dumps(data, allow_nan=False, separators=(",", ":")).encode(),
+            )
+
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as http:
+        print("Flex twin http://" + host, flush=True)
+        http.serve_forever()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config", type=Path)
+    parser.add_argument("--port", type=int, default=8928)
+    args = parser.parse_args()
+    serve(args.config, args.port)
