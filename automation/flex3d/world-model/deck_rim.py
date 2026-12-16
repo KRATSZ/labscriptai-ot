@@ -8,7 +8,7 @@ import cv2 as cv
 import numpy as np
 from deck_arrays import grid, pattern, response, ring_contrast, samples
 from deck_calibration import VIEWS
-from deck_depth import rectmap
+from deck_depth import available_views, rectmap
 
 
 def rim(im, poses, half):
@@ -34,6 +34,7 @@ class RimVerifier:
         }
 
     def find(self, images, angle=0):
+        auxiliary = available_views(images)[1:]
         top = cv.remap(images["top"], *self.maps["top"], cv.INTER_LINEAR)
         thumb = cv.resize(top, None, fx=0.75, fy=0.75, interpolation=cv.INTER_AREA).astype("f")
         hi = thumb - cv.GaussianBlur(thumb, (0, 0), 1.98)
@@ -88,7 +89,7 @@ class RimVerifier:
             x, y, yaw = refine[j]
             poses = grid(x + np.arange(-3, 4), y + np.arange(-3, 4), [yaw])
             support = np.zeros(96, bool)
-            for k in VIEWS[1:]:
+            for k in auxiliary:
                 if k not in side_rings:
                     side_rings[k] = response(cv.remap(images[k], *self.maps[k], cv.INTER_LINEAR), 9)
                 v, q = samples(side_rings[k], 12, poses)

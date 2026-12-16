@@ -10,6 +10,14 @@ import numpy as np
 from deck_calibration import VIEWS
 
 
+def available_views(images):
+    """Use the calibrated top image and at least one aligned supporting view."""
+    keys = tuple(k for k in VIEWS if k in images)
+    if len(keys) < 2 or keys[0] != "top" or len(keys) != len(images):
+        raise ValueError("Expected top with side, front or both")
+    return keys
+
+
 def rectmap(c, x, y, z):
     xyz = np.stack(np.broadcast_arrays(x, y, z), axis=-1)
     uv = c.project(xyz.reshape(-1, 3)).reshape(-1, x.shape[-1], 2)
@@ -50,14 +58,22 @@ class Sweep:
         x, y, z = self.xyz
         dims = (len(z), len(y), len(x))
         proc = self.pool
-        a, b, c = proc.map(stats, [ims[k] for k in VIEWS], self.maps.values())
-        left = proc.submit(ncc, a, b)
-        r = ncc(a, c)
-        l = left.result()
-        l[self.valid["side"] == 0] = 0
-        r[self.valid["front"] == 0] = 0
-        s = (cv.max(l, r) + cv.max(cv.min(l, r), 0) * 0.25).reshape(dims)
-        s.reshape(l.shape)[self.valid["top"] == 0] = 0
+        keys = available_views(ims)
+        patches = proc.map(stats, [ims[k] for k in keys], [self.maps[k] for k in keys])
+        if len(keys) == 2:
+            # One independent correlation only. No three-view agreement bonus.
+            s = ncc(*patches)
+            s[self.valid[keys[1]] == 0] = 0
+        else:
+            a, b, c = patches
+            left = proc.submit(ncc, a, b)
+            r = ncc(a, c)
+            l = left.result()
+            l[self.valid["side"] == 0] = 0
+            r[self.valid["front"] == 0] = 0
+            s = cv.max(l, r) + cv.max(cv.min(l, r), 0) * 0.25
+        s[self.valid["top"] == 0] = 0
+        s = s.reshape(dims)
         s[:, :4] = 0
         s[:, -4:] = 0
         ix = np.argmax(s, 0)

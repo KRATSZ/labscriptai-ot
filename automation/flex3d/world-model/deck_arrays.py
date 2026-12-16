@@ -4,8 +4,7 @@ from functools import lru_cache
 
 import cv2 as cv
 import numpy as np
-from deck_calibration import VIEWS
-from deck_depth import rectmap
+from deck_depth import available_views, rectmap
 
 
 @lru_cache(maxsize=96)
@@ -129,12 +128,15 @@ class Arrays:
                     )
 
     def prepare(self, ims):
-        views = {k: cv.remap(ims[k], *self.maps[k], cv.INTER_LINEAR) for k in VIEWS}
+        views = {k: cv.remap(ims[k], *self.maps[k], cv.INTER_LINEAR) for k in available_views(ims)}
         seeds = sorted([*self.seeds(views["top"]), *self.last], key=lambda a: -a[-1])
         return views, seeds
 
     def find(self, ims, points, prepared=None, verified=()):
         views, seeds = prepared if prepared is not None else self.prepare(ims)
+        auxiliary = available_views(ims)[1:]
+        if views.keys() != ims.keys():
+            raise ValueError("Prepared views do not match aligned images")
         # A tall rack has a different pixel pitch. Re-search the strongest
         # elevated plane only when it is independently supported by depth.
         high = points[points[:, 2] >= 86, 2]
@@ -176,10 +178,14 @@ class Arrays:
             if any(np.hypot(x - p["center"][0], y - p["center"][1]) < 58 for p in accepted):
                 continue
             nearby = points[(abs(points[:, :2] - [x, y]) < [80, 67]).all(1), 2]
-            if len(nearby) < 38:
+            # A previously verified local grid may have only one coherent
+            # island left. Still demand current depth and fresh ring evidence
+            # in BOTH views. Never carry over its old height or position.
+            repeat = any(n == cols and np.hypot(x - u, y - v) < 16 for u, v, cols, *_ in self.last)
+            if len(nearby) < (20 if repeat else 38):
                 continue
             z = int(np.bincount(nearby.astype(int)).argmax())
-            if (abs(nearby - z) <= 3).sum() < 35:
+            if (abs(nearby - z) <= 3).sum() < (20 if repeat else 35):
                 continue
             u, v, h = self.cams["top"].eye
             x = round(u + (x - u) * (h - z) / (h - 48))
@@ -199,7 +205,7 @@ class Arrays:
                 )
                 offsets = grid([-2, 0, 2], [-2, 0, 2], [0])
                 shifted = (poses[ids, None, :] + offsets[None]).reshape(-1, 3)
-                for k in VIEWS[1:]:
+                for k in auxiliary:
                     _, q = samples(ring(k, z, n), n, shifted)
                     rank[ids] += 0.32 * q.reshape(len(ids), -1).max(1)
             i = np.argmax(rank)
@@ -217,14 +223,14 @@ class Arrays:
             candidates = grid(x + np.arange(-3, 4), y + np.arange(-3, 4), [yaw])
             ok = measured[j] > 0.31
             support = np.zeros_like(ok)
-            for k in VIEWS[1:]:
+            for k in auxiliary:
                 vals, q = samples(ring(k, z, n), n, candidates)
                 if q.max() > 0.16:
                     support |= vals[q.argmax()] > 0.18
             if np.count_nonzero(ok & support) < 0.55 * len(ok):
                 continue
             local = points[abs(points[:, 2] - z) <= 3, :2] - [x, y]
-            if np.sum((abs(local) < [74, 54]).all(1)) < 25:
+            if np.sum((abs(local) < [74, 54]).all(1)) < (20 if repeat else 25):
                 continue
             # Only keep contour pixels at the estimated plane when an independent
             # view also contains an edge there. Do not synthesize complete rings.
@@ -234,7 +240,10 @@ class Arrays:
             def edges(k, z=z, roi=roi):
                 return cv.Canny(cache["image", k, z][roi], 38, 86)
 
-            consistent = cv.dilate(edges("side") | edges("front"), np.ones((5, 5), np.uint8))
+            supporting_edges = edges(auxiliary[0])
+            if len(auxiliary) == 2:
+                supporting_edges |= edges(auxiliary[1])
+            consistent = cv.dilate(supporting_edges, np.ones((5, 5), np.uint8))
             ey, ex = np.nonzero(consistent & edges("top"))
             ex = ex + max(0, u - 82) - u
             ey = v - ey - max(0, v - 82)

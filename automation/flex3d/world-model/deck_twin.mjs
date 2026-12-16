@@ -9,7 +9,7 @@ if(twin){
     version.style.cssText='font-size:16px;font-weight:500;color:#86e5ce'
     document.querySelector('h1').append(version)
   }
-  $('source').textContent=live?'相机待机 · 点击连接后开始观测':frames[0]?.span_ms==null?'历史照片复核 · 未验证同步':'现场采样回放 · 停留时间已缩短'
+  $('source').textContent=live?'相机待机 · 点击连接后开始观测':frames[0]?.span_ms==null?('历史照片 · '+(frames[0]?.experiment||'未验证同步')):(frames[0]?.experiment||'现场采样回放 · 停留时间已缩短')
   const aside=document.querySelector('aside')
   aside.insertAdjacentHTML('afterbegin','<div id="photos"><button data-k="top">顶视</button><button data-k="side">右侧</button><button data-k="front">近景</button></div><img hidden alt="同组相机原图" id="photo">')
   $('tracks').insertAdjacentHTML('afterend','<div id="zones"></div>')
@@ -17,7 +17,7 @@ if(twin){
   playbar.hidden=live
   playbar.insertAdjacentHTML('afterend','<div id="options"><label><input type="checkbox" id="depth" checked> 立体匹配点</label><label><input type="checkbox" id="rings" checked> 孔心估计</label><label>对照对象 <select id="target"><option value="">选择物件</option></select></label><label>外形 <select id="choose"><option value="">自动匹配</option></select></label></div>')
   const notes=document.querySelectorAll('main>p')
-  notes[0].textContent='青色为多视角匹配点和孔阵平面上的边缘候选，金色为孔心估计。表中“待核”可能是移动或遮挡，“—”表示未确认。坐标以毫米计。'
+  notes[0].textContent='亮青色点为多视角测得的变化区域，编号只供短时跟踪。金色为孔心估计。表中“待核”可能是移动或遮挡，“—”表示未确认。坐标以毫米计。'
   notes[1].textContent='拖动旋转，滚轮缩放。机身和固定模块用原模型作参照。孔阵可选原尺寸模型比对，型号与底面高度待核。'
   const catalog=twin.catalog||{}
   const shortName=spec=>spec.label.length>12&&spec.volume?spec.volume+' µL 架':spec.label
@@ -71,13 +71,14 @@ if(twin){
   cloud.material.color.setHex(0x45e9eb)
   cloud.material.toneMapped=false
   const holes=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0xffbc42,size:3.5,sizeAttenuation:false,toneMapped:false}))
+  const patches=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x00ffe0,size:4,sizeAttenuation:false,toneMapped:false}))
   const contours=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x70e4dc,size:1.6,sizeAttenuation:false,toneMapped:false}))
   const corners=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x4af8c4,size:5,sizeAttenuation:false,toneMapped:false,depthTest:false}))
   corners.renderOrder=5
-  scene.add(board,holes,corners,contours)
+  scene.add(board,holes,corners,contours,patches)
   // Reuse both colour and depth of the fixed CAD while the viewpoint stays
   // still. Moving observations continue to use actual 3D depth testing.
-  for(const obj of [cloud,board,holes,corners,contours])obj.layers.set(1)
+  for(const obj of [cloud,board,holes,corners,contours,patches])obj.layers.set(1)
   for(const obj of scene.children)if(obj.isLight)obj.layers.enable(1)
   const target=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType})
   target.samples=2
@@ -160,7 +161,7 @@ if(twin){
     $('depth').checked=false
     $('rings').checked=false
     $('choose').options[0].textContent='自动匹配'
-    notes[0].textContent='绿色为本帧定位，灰色设备按现场确认的位置显示。待核表示变化或遮挡。待认物件显示有观测支持的孔心或边缘。'
+    notes[0].textContent='亮青色点为实测变化区域，编号仅供短时跟踪。固定设备按已知布局显示。待核可能是变化或遮挡。'
   }
   notes[1].textContent='拖动旋转，滚轮缩放。型号由物品库推断，架高可来自定义。手选仅作对照，≈ 表示按定义近似绘制。'
   const prototypes=new Map()
@@ -284,6 +285,7 @@ if(twin){
     renderer.domElement.style.visibility=''
   }
   twinShow=(f,i,suspend=false)=>{
+    const fresh=current!==f
     current=f
     image()
     if(i!=null){
@@ -294,6 +296,7 @@ if(twin){
     const labels=new Map()
     for(const g of grids){
       const key=String(g.id)
+      if(fresh&&g.reacquired&&chosen.delete(key))options()
       const spec=catalog[chosen.get(key)]
       if(spec&&(spec.cols!==g.cols||Math.abs(g.center[2]-spec.size[2]-spec.support_mm)>7))chosen.delete(key)
     }
@@ -319,6 +322,8 @@ if(twin){
     }
     points(corners,pose?.points||[])
     points(cloud,$('depth').checked?f?.points_mm||[]:[])
+    const surfaces=f?.surfaces||[]
+    points(patches,surfaces.flatMap(g=>g.points_mm||[]))
     const centers=[],edgePoints=[],visible=new Set()
     const ids=grids.map(g=>String(g.id))
     const signature=grids.map(g=>[g.id,g.slot,g.cols,Math.round(g.center[2])].join('/')).join(',')
@@ -349,18 +354,19 @@ if(twin){
     points(holes,centers)
     $('count').textContent=f?(f.points_mm.length+' 个匹配点'):''
     $('sync').textContent=f?(f.span_ms==null?'历史照片 · 未测同步差':'帧差 '+f.span_ms.toFixed(1)+' ms')+(f.hz?'　'+f.hz.toFixed(1)+' 组/秒':''):''
-    $('tracks').textContent=pose?pose.slot+' 标定板 · '+pose.views+' 路定位':Object.keys(catalog).length?(f?'已定位 '+labels.size+' 件 · 固定设备作参照':'等待相机观测'):'标定板未定位'
+    $('tracks').textContent=pose?pose.slot+' 标定板 · '+pose.views+' 路定位':Object.keys(catalog).length?(f?'模型 '+labels.size+' 件 · 待认 '+(grids.length-labels.size)+' 件 · 变化区域 '+surfaces.length+' 处':'等待相机观测'):'标定板未定位'
     $('events').textContent=pose?'X '+pose.center[0].toFixed(1)+'　Y '+pose.center[1].toFixed(1)+'　Z '+pose.center[2].toFixed(1)+'　'+pose.yaw.toFixed(1)+'°':''
     for(const [idx,name] of slots.entries()){
       const g=grids.find(h=>h.slot===name),change=f?.changes?.[name]
       const surface=f?.surfaces?.find(g=>g.slot===name)
-      const obs=pose?.slot===name?'标定板':g?(labels.get(g)||'待认 '+g.cols+'×'+(g.cols*2/3)):f?.lost?.includes(name)?'不可见':surface?'变化点':null
+      const obs=pose?.slot===name?'标定板':g?(labels.get(g)||'待认')+' #'+g.id:surface?(surface.provisional?'候选':'变化')+' #'+surface.id:f?.lost?.includes(name)?'不可见':null
       cells[idx].textContent=name+' '+(obs||({added:'新增?',cleared:'恢复空位',changed:'变化',restored:'恢复',uncertain:'待核'})[change]||(bin&&fixedNames[name])||'—')
-      cells[idx].className=g&&!labels.has(g)?'check':obs?'found':change?'check':''
-      cells[idx].title=surface?'变化区域中值 '+surface.center.join(', ')+' mm':g?(catalog[g.model]?.label||'待认')+' · 支持 '+g.supported+' 个孔心，'+(g.height_source==='definition'?'模型顶面 ':'表面约 ')+g.center.join(', ')+' mm，长轴 '+g.yaw+'°':''
+      cells[idx].className=surface||g&&!labels.has(g)?'check':obs?'found':change?'check':''
+      cells[idx].title=surface?'变化区域估计位置 '+surface.center.join(', ')+' mm':g?(catalog[g.model]?.label||'待认')+' · 支持 '+g.supported+' 个孔心，'+(g.height_source==='definition'?'模型顶面 ':'表面约 ')+g.center.join(', ')+' mm，长轴 '+g.yaw+'°':''
     }
     $('warn').textContent=f?(inventory?'位置为视觉估计 · 右侧第 3 列视野有限':visible.size?'原模型比对中 · 型号未确认':'空间初算 · 全台精度待复核'):''
-    if(f?.surfaces?.length)$('events').textContent+='　变化点 '+f.surfaces.map(g=>g.slot+' ('+g.center.join(', ')+')').join(' · ')
+    if(f?.views?.length===2)$('warn').textContent='双路定位 · '+(f.views.includes('side')?'近景':'右侧')+'未参与 · 不判移除'
+    if(surfaces.length)$('events').textContent+='　'+surfaces.map(g=>g.slot+' #'+g.id+' · '+g.supported+' 个变化点').join('　')
     // Keep refreshing the real images and telemetry. A stationary CAD scene
     // needs a new GPU draw only when a pose, selection or overlay changes.
     if(suspend && lastPose!==null){
@@ -369,7 +375,7 @@ if(twin){
       return
     }
     clearTimeout(pendingClear)
-    const stamp=live&&bin&&!pose&&labels.size===grids.length&&!$('depth').checked&&!$('rings').checked
+    const stamp=live&&bin&&!pose&&!surfaces.length&&labels.size===grids.length&&!$('depth').checked&&!$('rings').checked
       ? JSON.stringify([bin.visible,flat.visible,[...chosen],grids.map(g=>[chosen.get(String(g.id))||g.model,g.center,g.yaw])])
       : null
     if(stamp===null||stamp!==lastPose||edgePoints.length)render()
@@ -395,7 +401,7 @@ if(twin){
       if(id!==epoch||!running)return
       try{
         const start=performance.now()
-        const response=await fetch('/observe',{method:'POST',headers:{'X-View':'local','X-Seq':String(seq)},signal:AbortSignal.timeout(1400)})
+        const response=await fetch('/observe',{method:'POST',headers:{'X-View':'local','X-Seq':String(seq),'X-Overlay':overrideCamera?k:'none'},signal:AbortSignal.timeout(1400)})
         if(!response.ok)throw Error(response.status)
         const data=await response.json()
         if(id!==epoch)return

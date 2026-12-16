@@ -9,7 +9,7 @@ from deck_alignment import Anchor
 from deck_arrays import Arrays
 from deck_calibration import VIEWS, Camera, corners
 from deck_catalog import annotate
-from deck_depth import Sweep, rectmap
+from deck_depth import Sweep, available_views, rectmap
 from deck_evidence import Evidence, changed_surfaces
 from deck_fiducial import board_pose
 from deck_rim import RimVerifier
@@ -48,7 +48,10 @@ class Changes:
 
     def compare(self, images, t):
         ratios = np.array(
-            [(cv.absdiff(self.sample(k, images[k]), self.baseline[k]) > 38).mean(1) for k in VIEWS]
+            [
+                (cv.absdiff(self.sample(k, images[k]), self.baseline[k]) > 38).mean(1)
+                for k in available_views(images)
+            ]
         ).T
         return self.update(t, ratios)
 
@@ -58,7 +61,9 @@ class Changes:
             state = (
                 "different"
                 if r[0] > 0.14 and max(r[1:]) > 0.10
-                else ("baseline" if max(r) < 0.055 else "uncertain")
+                else ("baseline" if len(r) == len(VIEWS) else "partial")
+                if max(r) < 0.055
+                else "uncertain"
             )
             prev = self.memory.get(name)
             if not prev or not 0 < t - prev["time"] <= 500:
@@ -76,7 +81,7 @@ class Changes:
                 result[name] = "added" if name in self.empty else "changed"
             elif state == "baseline" and t - prev.get("returned", -1e9) < 2000:
                 result[name] = "cleared" if name in self.empty else "restored"
-            elif state != "baseline" or prev["changed"]:
+            elif state not in ("baseline", "partial") or prev["changed"]:
                 result[name] = "uncertain"
         return result
 
@@ -95,9 +100,23 @@ def unambiguous(fits):
 
 
 class Twin:
-    def __init__(self, profile, scene, references=None, empty=(), anchors=None, catalog=None):
+    def __init__(
+        self,
+        profile,
+        scene,
+        references=None,
+        empty=(),
+        anchors=None,
+        catalog=None,
+        proposals=None,
+        excluded_views=(),
+    ):
         self.cams = {k: Camera(**profile["cameras"][k]) for k in VIEWS}
         self.catalog = catalog or {}
+        self.proposals = proposals
+        self.excluded_views = frozenset(excluded_views)
+        if self.excluded_views not in (set(), {"side"}, {"front"}):
+            raise ValueError("Only one supporting view may be excluded")
         # Share a single metric projection across all items with the same
         # rack dimensions. A fit is not a model ID.
         sizes = {
@@ -144,7 +163,24 @@ class Twin:
         im = cv.imdecode(np.frombuffer(data, np.uint8), cv.IMREAD_GRAYSCALE)
         if im is None or im.shape[::-1] != self.cams[k].size:
             raise ValueError(f"{k} frame format changed")
-        return (im, *self.anchors[k].apply(im)) if self.anchors else (im, im, None)
+        if k in self.excluded_views:
+            return None
+        if not self.anchors:
+            return im, im, None
+        try:
+            return im, *self.anchors[k].apply(im)
+        except ValueError:
+            # Reject this view only. The top camera and another independent
+            # aligned view are still mandatory for every spatial observation.
+            if k == "top":
+                raise
+            return None
+
+    def inspect_top(self, buffer, transform):
+        top = cv.imdecode(np.frombuffer(buffer, np.uint8), cv.IMREAD_COLOR)
+        if transform is not None:
+            top = cv.warpAffine(top, transform, top.shape[:2][::-1])
+        return top, self.proposals(top) if self.proposals else []
 
     def detect(self, k, raw, M):
         hits = corners(raw)
@@ -163,19 +199,21 @@ class Twin:
         if self.last and any(times[k] <= self.last[k] for k in VIEWS):
             raise ValueError("Capture timestamps must increase")
         frames = dict(zip(VIEWS, self.pool.map(self.decode, VIEWS, [buffers[k] for k in VIEWS])))
+        frames = {k: v for k, v in frames.items() if v is not None}
+        used = available_views(frames)
         images = {k: v[1] for k, v in frames.items()}
         self.transforms = {k: v[2] for k, v in frames.items()}
+        color = (
+            self.pool.submit(self.inspect_top, buffers["top"], self.transforms["top"])
+            if self.catalog or self.proposals or self.references
+            else None
+        )
         tasks = {k: self.pool.submit(self.detect, k, v[0], v[2]) for k, v in frames.items()}
         if self.last and times["top"] - self.last["top"] > 500:
             self.arrays.last = []
         fits = [
             self.pool.submit(rim.find, images, 3 * (self.arrays.step % 60)) for rim in self.rims
         ]
-        color = (
-            self.pool.submit(cv.imdecode, np.frombuffer(buffers["top"], np.uint8), cv.IMREAD_COLOR)
-            if self.catalog
-            else None
-        )
         candidates = self.pool.submit(self.arrays.prepare, images)
         cloud = self.sweep.cloud(images)
         hits = {k: f.result() for k, f in tasks.items()}
@@ -186,11 +224,8 @@ class Twin:
             cloud = cloud[~(abs(local) < [*((np.array(self.extent) / 2) + 6), 10]).all(1)]
         verified = [g for fit in fits for g in fit.result()]
         arrays = self.arrays.find(images, cloud, candidates.result(), unambiguous(verified))
-        if color is not None:
-            top = color.result()
-            M = self.transforms["top"]
-            if M is not None:
-                top = cv.warpAffine(top, M, top.shape[:2][::-1])
+        top, masks = color.result() if color else (None, [])
+        if self.catalog:
             annotate(self.catalog, arrays, self.cams["top"], top)
         for g in arrays:
             g["slot"] = self.slot(g["center"])
@@ -198,15 +233,10 @@ class Twin:
         changes = self.changes.compare(images, t) if self.changes else {}
         surfaces = []
         if self.references:
-            support = [(c, images[k], self.references["default"][k]) for k, c in self.cams.items()]
-            surfaces = changed_surfaces(cloud, support, arrays, board)
-            # Do not turn the exposed patch beneath a moved target into a new object.
-            surfaces = [
-                g
-                for g in surfaces
-                if self.slot(g["center"]) in changes
-                and changes[self.slot(g["center"])] in ("added", "changed")
-            ]
+            support = [(self.cams[k], images[k], self.references["default"][k]) for k in used]
+            # Search the full measured volume. Slot changes are not prerequisites
+            # for finding an object and cannot establish its identity.
+            surfaces = changed_surfaces(cloud, support, arrays, board, top, masks)
             for g in surfaces:
                 g["slot"] = self.slot(g["center"])
         if self.last is None:
@@ -216,6 +246,7 @@ class Twin:
         surfaces = [g for g in shown if not g["cols"]]
         self.last = dict(times)
         return {
+            "views": list(used),
             "lost": lost,
             "surfaces": surfaces,
             "time_ms": t,

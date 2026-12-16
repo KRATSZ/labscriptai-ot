@@ -60,8 +60,23 @@ def from_config(config):
         if "anchors" in options
         else None
     )
+    proposals = None
+    if options.get("fastsam"):
+        from deck_proposals import FastProposals
+
+        spec = options["fastsam"]
+        proposals = FastProposals(config.parent / spec["weights"], spec.get("device", "cpu"))
     return (
-        Twin(profile, scene, refs, options.get("empty", []), anchors, catalog=load_catalog(export)),
+        Twin(
+            profile,
+            scene,
+            refs,
+            options.get("empty", []),
+            anchors,
+            catalog=load_catalog(export),
+            proposals=proposals,
+            excluded_views=options.get("excluded_views", ()),
+        ),
         profile,
         export,
     )
@@ -113,7 +128,7 @@ class Bridge:
         retained = {}
         for g in frame["arrays"]:
             event = self.confirmed.get(g["id"])
-            if not event or abs(event["height"] - g["center"][2]) > 7:
+            if not event or g.get("reacquired") or abs(event["height"] - g["center"][2]) > 7:
                 continue
             old = event["appearance"].get("hue")
             new = g.get("appearance", {}).get("hue")
@@ -125,7 +140,7 @@ class Bridge:
             retained[g["id"]] = event
         self.confirmed = retained
 
-    def poll(self, last):
+    def poll(self, last, overlay=None):
         with self.lock:
             self.deadline = monotonic() + 2
             if not self.running:
@@ -134,6 +149,14 @@ class Bridge:
                 Thread(target=self.run, daemon=True).start()
             if self.latest and monotonic() - self.latest[0] < 0.5:
                 received, frame = self.latest
+                # Aligned JPEGs dominate the response. Keep all raw previews
+                # for immediate camera switching but only transmit the active
+                # overlay. Non-browser clients retain the full frame by default.
+                if self.index != last and overlay is not None:
+                    aligned = frame["aligned"]
+                    frame = dict(
+                        frame, aligned={overlay: aligned[overlay]} if overlay in aligned else {}
+                    )
                 return {
                     "seq": self.index,
                     "age": round(1000 * (monotonic() - received)),
@@ -220,14 +243,15 @@ class Bridge:
                         print(type(exc).__name__, str(exc)[:110], flush=True)
                         continue
                     frame["photos"] = dict(zip(VIEWS, self.model.pool.map(thumbnail, jpg.values())))
+                    used = frame["views"]
                     frame["aligned"] = dict(
                         zip(
-                            VIEWS,
+                            used,
                             self.model.pool.map(
                                 lambda k, jpg=jpg: comparison_frame(
                                     self.comparison, k, jpg[k], self.model.transforms[k]
                                 ),
-                                VIEWS,
+                                used,
                             ),
                         )
                     )
@@ -261,7 +285,9 @@ def snapshot(config, folder, output):
         frame["span_ms"] = None
         frame["photos"] = {k: thumbnail(v) for k, v in buffers.items()}
         frame["aligned"] = {
-            k: comparison_frame(warp, k, image, model.transforms[k]) for k, image in buffers.items()
+            k: comparison_frame(warp, k, image, model.transforms[k])
+            for k, image in buffers.items()
+            if k in frame["views"]
         }
         package(output, export, [frame], twin="replay", comparison=warp.geometry)
         return [
@@ -329,7 +355,7 @@ def serve(config, port):
                 last = int(self.headers.get("X-Seq", "-1"))
             except ValueError:
                 return self.send_error(400)
-            data = bridge.poll(last)
+            data = bridge.poll(last, self.headers.get("X-Overlay"))
             self.send(
                 "application/json",
                 json.dumps(data, allow_nan=False, separators=(",", ":")).encode(),
