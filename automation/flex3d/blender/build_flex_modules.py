@@ -43,6 +43,7 @@ COLORS = {
     'cyan': (.16, .69, .84, 1), 'heated_pad': (.774, .483, .447, 1),
     'hinge_cover': (.68, .70, .72, 1), 'thermal_coating': (.072, .077, .083, 1),
     'amber': (.92, .48, .05, 1),
+    'satin': (.51, .546, .577, 1), 'caution': (1., .735, .085, 1),
 }
 METAL_FINISHES = {"aluminium": "aluminum", "steel": "brushed_steel", "edge": "steel_dark", "hinge_cover": "brushed_steel"}
 MATERIALS = {}
@@ -59,6 +60,9 @@ for name, rgba in COLORS.items():
         node.inputs['Base Color'].default_value = rgba
     node.inputs['Roughness'].default_value = .3 if name in ('steel', 'aluminium', 'hinge_cover') else .55
     node.inputs['Metallic'].default_value = .7 if name in ('steel', 'aluminium', 'edge', 'hinge_cover') else .05
+    if name == 'satin':
+        node.inputs['Metallic'].default_value = .32
+        node.inputs['Roughness'].default_value = .46
     if name in ('black', 'rubber', 'well'):
         node.inputs['Specular IOR Level'].default_value = .12
     if name in ('cyan', 'blue'):
@@ -234,6 +238,49 @@ def group(name, pivot, joint=None):
     return PARENT
 
 
+def lid_badge(y, z):
+    """Raised warning sign on the rear cover. All paths are geometry in the lid frame."""
+    for name, radius, dz, finish_name in (
+        ('warning_outline', 14, .10, 'white'),
+        ('warning_border', 13.3, .26, 'black'),
+        ('warning_field', 10.3, .42, 'caution'),
+    ):
+        triangle = cylinder(name, (0, y, z + dz), radius, .18, finish_name, vertices=3)
+        for face in triangle.data.polygons:
+            face.use_smooth = False
+    cylinder('warning_hub', (0, y, z + .57), .97, .18, 'black')
+    for i in range(3):
+        a = math.radians(120*i)
+        blade = cylinder('warning_blade', (2.87*math.cos(a), y+2.87*math.sin(a), z+.57),
+                         1.75, .18, 'black')
+        blade.scale.y = .64
+        blade.rotation_euler.z = a + .58
+
+
+def lid_exterior():
+    """Closed reference side and top profiles, relative to the original X hinge.
+
+    The raised centre and short dark rear cover sit above a silver main panel.
+    Keep the lower part clear of the fixed control strip. The seam, corner radii
+    and relief of the rear overhang are visual estimates from the reference.
+    """
+    box('lid_lower_return', (0,-91,2.5), (157,172,5), 'edge', 1)
+    box('lid_shell', (0,-88,19), (164,172,31), 'aluminium', 3.4)
+    box('lid_panel_joint', (0,-88,34.3), (162.6,170.8,1.2), 'edge', .24)
+    box('lid_panel', (0,-75,36.3), (164,198,3), 'satin', 1)
+    box('lid_rear_wrap', (0,10.7,34.9), (163.4,26.2,3), 'aluminium', 1)
+    # Rounded central spine with its own shadow gap, front chamfer and thin crown.
+    box('spine_seam', (0,-77,38.15), (66.8,99.5,1.1), 'edge', .4)
+    box('spine_body', (0,-77,45.3), (68,101,13.6), 'aluminium', 2.1)
+    box('spine_crown', (0,-76.95,52.1), (66.6,99.4,1.5), 'satin', .45)
+    box('spine_front_bevel', (0,-127.28,46), (65.5,1.26,8.8), 'steel', .45)
+    # The dark area covers only the hinge end of the lid.
+    box('lid_rear_boss', (0,1.5,44.2), (116,62,13), 'black', 2.6)
+    box('lid_rear_border', (0,2.5,50.85), (112,55,1.2), 'steel', .45)
+    box('lid_rear_cap', (0,2.5,51.7), (107,50,1.7), 'black', .7)
+    lid_badge(1.2, 52.55)
+
+
 def build_tc():
     begin('thermocyclerModuleV2',[172,245.2,170.66],[22.125,68.8,108.96],'Thermocycler GEN2')
     group('base',(0,0,0))
@@ -245,22 +292,26 @@ def build_tc():
         box('side_cheek',(x,123,70),(5,238,76),'aluminium',2)
     vents(-.05,38,59,27,3,35,5.6,True)
     vents(172.05,38,59,27,3,35,5.6,True)
-    box('front_light_recess',(70,-.3,61),(112,1.1,4.8),'rubber',1)
-    box('front_status_light',(70,-.95,61),(105,.5,2),'white',.3)
-    cylinder('front_button',(143,-.8,61),5.6,1.6,'edge','Y')
-    cylinder('front_button_face',(143,-1.7,61),3.9,.5,'black','Y')
+    # The fixed strip is visible from above, even when the lid pivots.
+    # A pale diffuser represents the light guide, without simulated telemetry.
+    box('control_bezel',(86,22,101.4),(159,37,1.8),'edge',.4)
+    box('control_glass',(86,22,102.4),(156,34,1.1),'black',.4)
+    box('light_recess',(81,23,103),(102,8,.9),'rubber',.35)
+    box('status_diffuser',(81,23,103.55),(97,5.5,.9),'white',.4)
+    cylinder('button_recess',(148,23,103),7,.9,'edge',vertices=48)
+    cylinder('button_ring',(148,23,103.55),5.8,.8,'white',vertices=48)
+    cylinder('button_face',(148,23,103.98),4.4,.56,'black',vertices=48)
     text('brand','OPENTRONS',(86,-.3,32),9,'white',True)
     text('model_label','THERMOCYCLER  GEN2',(86,-.35,18),4,'white',True)
     box('block_recess',(86,111.54,99),(142,101,15),'rubber',3)
     well_block('thermal_96_well_block',(22.125,68.8,108.96))
-    box('rear_hinge_shroud',(86,223,105),(160,40,21),'black',4)
+    box('rear_hinge_shroud',(86,218,105),(160,30,21),'black',4)
     for x in (24,148):
         cylinder('hinge_barrel',(x,208,117),9,24,'edge','X')
     screws([(10,55),(162,55),(10,195),(162,195)],100)
-    lid=group('lid',(86,208,117),{'type':'hinge','axis':[1,0,0],'closed':0,'open':-105,'unit':'degree'})
-    box('lid_shell',(0,-100,25.7),(164,196,51.4),'aluminium',5)
-    box('lid_top',(0,-100,51),(155,188,4),'black',4)
-    box('lid_inner_liner',(0,-100,-.45),(154,187,1.3),'black',2)
+    group('lid',(86,208,117),{'type':'hinge','axis':[1,0,0],'closed':0,'open':-105,'unit':'degree'})
+    lid_exterior()
+    box('lid_inner_liner',(0,-91,-.45),(154,172,1.3),'black',2)
     # Match the inset on the front reference without moving the hinge or
     # the silver cover below it, both of which line up with the recording.
     pad_y = -125
@@ -275,10 +326,7 @@ def build_tc():
     box('hinge_cover_return',(0,-41,-7.3),(105,2,14.6),'black',.8)
     for x in (-52.75,52.75):
         box('hinge_cover_end',(x,-28,-7.2),(1.5,27,14.4),'hinge_cover',.6)
-    for x in (-59,59): box('lid_latch_tab',(x,-194,-6),(13,9,13),'black',1)
-    for x in (-75,75):
-        box('lid_edge_rail',(x,-100,30),(3,181,24),'steel',1)
-    text('lid_brand','opentrons',(0,-100,53.2),9,'white')
+    for x in (-74,74): box('lid_latch_tab',(x,-172,-6),(6,9,13),'black',1)
     warning = text('lid_warning','HOT SURFACE',(0,pad_y,-5.55),4,'white')
     # Text on underside faces down in the closed pose.
     warning.rotation_euler[0] = math.pi

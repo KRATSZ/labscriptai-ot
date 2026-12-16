@@ -82,8 +82,22 @@
             0.89,
             1
           ],
-          "vertices": 5180,
-          "triangles": 5200
+          "vertices": 5564,
+          "triangles": 5964
+        },
+        {
+          "name": "base_black",
+          "group": "base",
+          "file": "thermocyclerModuleV2/parts/base_black.obj",
+          "stl": "thermocyclerModuleV2/parts/base_black.stl",
+          "rgba": [
+            0.025,
+            0.031,
+            0.037,
+            1
+          ],
+          "vertices": 6432,
+          "triangles": 12608
         },
         {
           "name": "base_edge",
@@ -96,8 +110,8 @@
             0.38,
             1
           ],
-          "vertices": 6140,
-          "triangles": 6652,
+          "vertices": 6428,
+          "triangles": 7224,
           "material": "steel_dark"
         },
         {
@@ -114,20 +128,6 @@
           "vertices": 768,
           "triangles": 1520,
           "material": "brushed_steel"
-        },
-        {
-          "name": "base_black",
-          "group": "base",
-          "file": "thermocyclerModuleV2/parts/base_black.obj",
-          "stl": "thermocyclerModuleV2/parts/base_black.stl",
-          "rgba": [
-            0.025,
-            0.031,
-            0.037,
-            1
-          ],
-          "vertices": 6144,
-          "triangles": 12036
         },
         {
           "name": "base_aluminium",
@@ -213,22 +213,8 @@
             0.037,
             1
           ],
-          "vertices": 480,
-          "triangles": 940
-        },
-        {
-          "name": "lid_white",
-          "group": "lid",
-          "file": "thermocyclerModuleV2/parts/lid_white.obj",
-          "stl": "thermocyclerModuleV2/parts/lid_white.stl",
-          "rgba": [
-            0.83,
-            0.87,
-            0.89,
-            1
-          ],
-          "vertices": 5084,
-          "triangles": 5036
+          "vertices": 1416,
+          "triangles": 2788
         },
         {
           "name": "lid_rubber",
@@ -245,6 +231,35 @@
           "triangles": 188
         },
         {
+          "name": "lid_edge",
+          "group": "lid",
+          "file": "thermocyclerModuleV2/parts/lid_edge.obj",
+          "stl": "thermocyclerModuleV2/parts/lid_edge.stl",
+          "rgba": [
+            0.3,
+            0.34,
+            0.38,
+            1
+          ],
+          "vertices": 288,
+          "triangles": 564,
+          "material": "steel_dark"
+        },
+        {
+          "name": "lid_satin",
+          "group": "lid",
+          "file": "thermocyclerModuleV2/parts/lid_satin.obj",
+          "stl": "thermocyclerModuleV2/parts/lid_satin.stl",
+          "rgba": [
+            0.51,
+            0.546,
+            0.577,
+            1
+          ],
+          "vertices": 192,
+          "triangles": 376
+        },
+        {
           "name": "lid_aluminium",
           "group": "lid",
           "file": "thermocyclerModuleV2/parts/lid_aluminium.obj",
@@ -255,21 +270,49 @@
             0.64,
             1
           ],
-          "vertices": 96,
-          "triangles": 188,
+          "vertices": 288,
+          "triangles": 564,
           "material": "aluminum"
+        },
+        {
+          "name": "lid_white",
+          "group": "lid",
+          "file": "thermocyclerModuleV2/parts/lid_white.obj",
+          "stl": "thermocyclerModuleV2/parts/lid_white.stl",
+          "rgba": [
+            0.83,
+            0.87,
+            0.89,
+            1
+          ],
+          "vertices": 2236,
+          "triangles": 2276
+        },
+        {
+          "name": "lid_caution",
+          "group": "lid",
+          "file": "thermocyclerModuleV2/parts/lid_caution.obj",
+          "stl": "thermocyclerModuleV2/parts/lid_caution.stl",
+          "rgba": [
+            1.0,
+            0.735,
+            0.085,
+            1
+          ],
+          "vertices": 72,
+          "triangles": 140
         }
       ],
       "closed_bounds_mm": {
         "min": [
           -0.1599999964237213,
-          -1.9500001668930054,
+          -0.3750000596046448,
           0.0
         ],
         "max": [
           172.16000366210938,
           245.1999969482422,
-          170.22500610351562
+          170.20999145507812
         ]
       },
       "nominal_envelope_note": "Nominal body envelope excludes small connectors/labels; see measured closed_bounds_mm.",

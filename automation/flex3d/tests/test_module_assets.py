@@ -77,6 +77,30 @@ class ModuleAssets(unittest.TestCase):
                 self.assertGreaterEqual(np.count_nonzero(r < 2.5), 16)
                 self.assertGreaterEqual(np.count_nonzero((r > 3.5) & (r < 4.5)), 16)
 
+    def test_lid_has_exposed_silver_shoulders_and_rear_warning(self):
+        folder, pack = load_pack()
+        tc = pack['thermocyclerModuleV2']
+        def vertices(name):
+            part = next(p for p in tc['parts'] if p['name'] == name)
+            rows = (folder / part['file']).read_text().splitlines()
+            return np.array([line.split()[1:] for line in rows if line.startswith('v ')], float)
+
+        silver, dark, sign = (vertices('lid_' + s) for s in ('satin', 'black', 'caution'))
+        # A full-width dark plate across the lid previously hid the silver shoulders.
+        shoulders = silver[(np.abs(silver[:, 0]) > 70) & (silver[:, 2] > 35)]
+        self.assertGreater(np.ptp(shoulders[:, 1]), 175)
+        self.assertLess(np.abs(dark[dark[:, 2] > 35, 0]).max(), 65)
+        cap = dark[np.abs(dark[:, 0]) > 40]
+        self.assertGreater(sign[:, 2].min(), cap[:, 2].max())
+        self.assertLess(np.abs(sign[:, 1]).max(), 22)
+        self.assertLessEqual(silver[:, 2].max() + tc['groups']['lid']['origin_mm'][2],
+                             tc['dimensions_mm'][2])
+        for name in ('satin', 'caution'):
+            gid = self.model.geom('mod1_visual_lid_' + name).id
+            self.assertEqual(self.model.geom_bodyid[gid], self.model.body('mod1_detail_lid').id)
+        strip = self.model.geom('mod1_visual_base_white').id
+        self.assertEqual(self.model.geom_bodyid[strip], self.model.body('mod1_detail_base').id)
+
     def test_silver_hinge_cover_moves_with_the_red_pad(self):
         step = next(s for s in self.plan.steps if s.kind == 'thermocycler/closeLid')
         cover = self.model.geom('mod1_visual_lid_hinge_cover').id

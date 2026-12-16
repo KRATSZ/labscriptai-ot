@@ -30,6 +30,10 @@ For the two dry examples below, we sampled the browser body transforms at 30 Hz 
 | [Upstream geometry tree inspected](https://github.com/Opentrons/opentrons/tree/a5c0b893399fc93b95f19c41086d0f14b94e9d2a/shared-data/pipette/definitions/2/geometry) | All 13 pipette glTF files at this revision were empty placeholders. The asset search did not identify a complete Flex mechanical assembly with downloadable, redistributable geometry. |
 | [Editable module assets and provenance](../automation/flex3d/cad/flex/modules/detailed/README.md) | Project-authored module meshes and joint groups. Fine surface profiles, reflections and small fixtures are visual approximations. |
 
+## Thermocycler lid
+
+The closed module has a silver panel, a raised centre cover and a narrow black housing at the hinge end. The yellow warning sign is geometry on that housing. The front diffuser and button ring stay on the base. Their appearance is fixed and conveys no instrument state. Panel heights, seams, bevels and the rear relief are estimates from local top and side photographs. The heater pad, hinge pivot, addressable origin and separate collision proxy retain their previous coordinates.
+
 ## Carriage and gripper motion
 
 <img src="assets/flex-model/arm-raised.jpg" width="49%" alt="Retracted slide beside the two pipettes"> <img src="assets/flex-model/arm-lowered.jpg" width="49%" alt="The dark slide extended below the stationary upper cover">
