@@ -2,40 +2,62 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Flex · 三维位置复核</title>
 <style>
-*{box-sizing:border-box}body{background:#10191e;color:#ecf5f6;font:18px/1.55 system-ui;margin:0}
+*{box-sizing:border-box}
+:root{color-scheme:light;--blue:#165dce;--ink:#182331;--muted:#49596d;--line:#d5dde7;--soft:#edf4ff}
+body{background:#f5f7fa;color:var(--ink);font:18px/1.55 system-ui;margin:0}
 main{max-width:1550px;margin:auto;padding:clamp(14px,2.4vw,38px)}header,nav,.row{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
 header,.row{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:20px}header{margin-bottom:22px}
-b,output{font-variant-numeric:tabular-nums;color:#86e5ce}#source,#warn{color:#ffd59a}
-section{display:grid;grid-template-columns:minmax(0,1fr) minmax(305px,27%);border:1px solid #374953;border-radius:16px;overflow:hidden}
-#stage{height:clamp(420px,62vh,840px);touch-action:none;min-width:0;background:#0d1519}
-canvas{width:100%;height:100%;display:block}aside{padding:22px;background:#18262c}
-p,footer{color:#b5c9d1;font-size:17px}article{padding:14px 0;border-bottom:1px solid #42535a}
-button{font:inherit;color:inherit;padding:7px 16px;border:1px solid #4b606a;border-radius:10px;background:#1b2c34;cursor:pointer}
-button:hover,button[aria-pressed=true]{background:#244742;border-color:#87e4d0}
-#play{background:#89e6d1;color:#0d2825;font-weight:650;min-width:100px}
-.playback{margin:18px 0}input{min-width:120px;flex:1;accent-color:#86e5ce;cursor:pointer}
+b,output{font-variant-numeric:tabular-nums;color:var(--blue)}
+#source,#warn{color:var(--muted)}#source{margin-top:3px}
+#events:not(:empty){color:#144da6;font-weight:600}
+#events,#tracks,#warn{overflow-wrap:anywhere}
+#stage+aside{border-left:1px solid var(--line)}
+:focus-visible{outline:3px solid #478bf7;outline-offset:3px}
+nav{gap:8px}
+section{display:grid;grid-template-columns:minmax(0,1fr) minmax(305px,27%);border:1px solid var(--line);border-radius:16px;overflow:hidden;background:white;box-shadow:0 3px 12px #15253b08}
+#stage{height:clamp(420px,62vh,840px);touch-action:none;min-width:0;background:#e8ecf1}
+canvas{width:100%;height:100%;display:block}aside{padding:22px;background:#fff}
+p,footer{color:var(--muted);font-size:17px}article{padding:14px 0;border-bottom:1px solid var(--line)}
+button{font:inherit;color:inherit;padding:7px 16px;border:1px solid #bdc9d8;border-radius:10px;background:#fff;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:var(--soft);border-color:#83acf0;color:#114da9}
+button[aria-pressed=true]{font-weight:650}
+button:disabled,select:disabled{background:#eef1f5;color:#667485;border-color:var(--line);cursor:default;opacity:1}
+#play{background:var(--blue);border-color:var(--blue);color:white;font-weight:650;min-width:100px}
+.playback{margin:18px 0}input{min-width:120px;flex:1;accent-color:var(--blue);cursor:pointer}
 footer{margin-top:20px;font-size:15px}#warn,#events{margin-top:14px}
 @media(max-width:850px){section{grid-template-columns:1fr}#stage{height:50vh}aside{padding:16px}h1{font-size:23px}}
 [hidden]{display:none!important}
 .twin section{grid-template-columns:minmax(0,1fr) minmax(335px,30%)}
-.twin aside{padding:15px 18px}.twin #stage{height:auto;min-height:clamp(540px,65vh,810px);position:relative}
+.twin aside{padding:16px 18px;min-width:0}.twin #stage{height:auto;min-height:clamp(540px,65vh,810px);position:relative}
 .twin #stage canvas{position:absolute;inset:0}.twin #source{font-size:17px}
 .twin button{padding:5px 12px}.twin #tracks{font-variant-numeric:tabular-nums}
 .twin #warn,.twin #events{margin:5px 0;font-size:16px}
-#photo{display:block;width:100%;height:clamp(165px,24vh,320px);object-fit:contain;background:#091216;border-radius:8px;margin:8px 0}
+#photo{display:block;width:100%;height:clamp(165px,24vh,320px);object-fit:contain;background:#edf0f4;border-radius:8px;margin:8px 0}
 #photos{display:flex;gap:6px}#photos button{flex:1;font-size:16px}
-#run{background:#80e5cd;font-weight:700;color:#0c2525}#run[aria-pressed=true]{background:#ffcfa3}
-#zones{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin:10px 0}
-#zones span{font-size:15px;text-align:center;padding:3px 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:#22343e;border-radius:5px;color:#aec4ce}
-#zones .found{color:#91f4de;background:#194842}#zones .check{color:#ffce8b;background:#453526}
+#run{background:var(--blue);border-color:var(--blue);font-weight:650;color:white;margin-right:6px}
+#run:hover,#play:hover{background:#104da9}
+#run[aria-pressed=true]::before{content:"";display:inline-block;width:10px;height:10px;background:white;border-radius:2px;margin-right:8px;vertical-align:2px}
+#zones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:10px 0}
+#zones span{font-size:16px;display:grid;place-items:center;text-align:center;line-height:1.35;padding:6px 2px;min-width:0;overflow-wrap:anywhere;text-wrap:balance;background:#eff2f5;border-radius:6px;color:#455365}
+#zones .found{color:#104ba5;background:#e3efff;font-weight:600}
+#zones .check{color:#29394d;background:#fff;box-shadow:inset 0 0 0 1px #a9b9cc}
 #options{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px 0}
 #options input{min-width:0;width:18px;height:18px;vertical-align:middle}
-#options select{max-width:min(380px,79vw);font:inherit;background:#1b2c34;color:inherit;border:1px solid #4b606a;border-radius:6px;padding:4px}
+#options select{max-width:min(380px,79vw);font:inherit;background:#fff;color:inherit;border:1px solid #bdc9d8;border-radius:6px;padding:4px}
 .twin footer{font-size:14px}.twin #count{font-size:16px}
-@media(max-width:900px){.twin section{grid-template-columns:1fr}.twin #stage{min-height:48vh}.twin #photo{height:220px}}
+@media(max-width:900px){.twin section{grid-template-columns:1fr}.twin #stage{min-height:48vh}.twin #photo{height:220px}#stage+aside{border-left:0;border-top:1px solid var(--line)}}
 #overlay{position:absolute;inset:0;object-fit:contain;width:100%;height:100%;pointer-events:none}
-#blend{position:absolute;left:4%;bottom:12px;width:92%;display:flex;gap:12px;background:#0e1922e6;align-items:center;color:white;padding:8px 16px;border-radius:12px}
+#blend{position:absolute;left:4%;bottom:12px;width:92%;display:flex;gap:12px;background:#fffffff2;border:1px solid var(--line);align-items:center;color:var(--ink);padding:8px 16px;border-radius:12px}
 #blend input{width:auto}#blend span{white-space:nowrap}
+@media(max-width:540px){
+  nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:6px}
+  .twin nav button{padding:7px 4px;font-size:17px}
+  #run,#match{grid-column:span 2;margin:0}
+  .twin aside{padding:12px}
+  #zones span{font-size:16px}
+  #options{gap:10px}
+  #options select{max-width:64vw}
+}
 </style>
 <script type="importmap">__IMPORTS__</script></head>
 <body><main><header><div><h1>Flex · 三维位置复核</h1><div id="source"></div></div>
@@ -60,6 +82,8 @@ for(const spec of Object.values(twin?.catalog||{})){
   }
 }
 const {scene,renderer,camera,controls,resize,setView}=await createWorldScene({stage:$('stage'),payload:view,assetUrl:assets})
+scene.background.setHex(0xe8ecf1)
+scene.getObjectByName('world-model-bench')?.material.color.setHex(0xc9d1dc)
 renderer.shadowMap.enabled=false
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5))
 controls.enableDamping=false
@@ -87,7 +111,7 @@ function angle(name){
 }
 for(const b of document.querySelectorAll('nav button'))b.onclick=()=>angle(b.id)
 angle('iso')
-const cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x75ffe4,size:.003}))
+const cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x2977ea,size:.003}))
 scene.add(cloud)
 const active=new Map()
 const labels={plate:'孔板',tip_rack:'枪头架',reservoir:'储液槽',labware:'耗材'}

@@ -6,7 +6,7 @@ if(twin){
   if(twin.pr&&twin.revision){
     const version=document.createElement('span')
     version.textContent='　PR #'+twin.pr+' · '+twin.revision.slice(0,7)
-    version.style.cssText='font-size:16px;font-weight:500;color:#86e5ce'
+    version.style.cssText='font-size:16px;font-weight:600;color:var(--blue)'
     document.querySelector('h1').append(version)
   }
   $('source').textContent=live?'相机待机 · 点击连接后开始观测':frames[0]?.span_ms==null?('历史照片 · '+(frames[0]?.experiment||'未验证同步')):(frames[0]?.experiment||'现场采样回放 · 停留时间已缩短')
@@ -17,7 +17,7 @@ if(twin){
   playbar.hidden=live
   playbar.insertAdjacentHTML('afterend','<div id="options"><label><input type="checkbox" id="depth" checked> 立体匹配点</label><label><input type="checkbox" id="rings" checked> 孔心估计</label><label>对照对象 <select id="target"><option value="">选择物件</option></select></label><label>外形 <select id="choose"><option value="">自动匹配</option></select></label></div>')
   const notes=document.querySelectorAll('main>p')
-  notes[0].textContent='亮青色点为多视角测得的变化区域，编号只供短时跟踪。金色为孔心估计。表中“待核”可能是移动或遮挡，“—”表示未确认。坐标以毫米计。'
+  notes[0].textContent='蓝色点为多视角测得的变化区域，编号只供短时跟踪。金色为孔心估计。表中“待核”可能是移动或遮挡，“—”表示未确认。坐标以毫米计。'
   notes[1].textContent='拖动旋转，滚轮缩放。机身和固定模块用原模型作参照。孔阵可选原尺寸模型比对，型号与底面高度待核。'
   const catalog=twin.catalog||{}
   const shortName=spec=>spec.label.length>12&&spec.volume?spec.volume+' µL 架':spec.label
@@ -68,12 +68,12 @@ if(twin){
   board.matrixAutoUpdate=false
   cloud.material.sizeAttenuation=false
   cloud.material.size=2
-  cloud.material.color.setHex(0x45e9eb)
+  cloud.material.color.setHex(0x4c92ed)
   cloud.material.toneMapped=false
   const holes=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0xffbc42,size:3.5,sizeAttenuation:false,toneMapped:false}))
-  const patches=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x00ffe0,size:4,sizeAttenuation:false,toneMapped:false}))
-  const contours=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x70e4dc,size:1.6,sizeAttenuation:false,toneMapped:false}))
-  const corners=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x4af8c4,size:5,sizeAttenuation:false,toneMapped:false,depthTest:false}))
+  const patches=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x096aff,size:4,sizeAttenuation:false,toneMapped:false}))
+  const contours=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x2f72d0,size:1.6,sizeAttenuation:false,toneMapped:false}))
+  const corners=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x005aea,size:5,sizeAttenuation:false,toneMapped:false,depthTest:false}))
   corners.renderOrder=5
   scene.add(board,holes,corners,contours,patches)
   // Reuse both colour and depth of the fixed CAD while the viewpoint stays
@@ -183,7 +183,7 @@ if(twin){
     $('depth').checked=false
     $('rings').checked=false
     $('choose').options[0].textContent='自动匹配'
-    notes[0].textContent='青点为实测表面。黄框仅有顶视轮廓。遮挡后重现的编号是推测，固定模块按已知布局显示。'
+    notes[0].textContent='蓝点为实测表面。虚线框仅有顶视轮廓。遮挡后重现的编号是推测，固定模块按已知布局显示。'
   }
   notes[1].textContent='拖动旋转，滚轮缩放。型号由物品库推断，架高可来自定义。手选仅作对照，≈ 表示按定义近似绘制。'
   const prototypes=new Map()
@@ -311,11 +311,12 @@ if(twin){
     }
     for(const {box,id,depth} of current.boxes){
       const [x,y,u,v]=box.map((a,i)=>a*(i%2?height:width))
-      const fill=depth?'#66ffed':'#ffca73'
-      add('rect',{x,y,width:u-x,height:v-y,fill:'none',stroke:fill,'stroke-width':2.5,rx:3})
+      const fill=depth?'#145cdb':'#334155'
+      add('rect',{x,y,width:u-x,height:v-y,fill:'none',stroke:'#fff','stroke-width':5,rx:3,'stroke-dasharray':depth?'none':'9 6'})
+      add('rect',{x,y,width:u-x,height:v-y,fill:'none',stroke:fill,'stroke-width':2.8,rx:3,'stroke-dasharray':depth?'none':'9 6'})
       const ty=Math.max(0,y-23)
       add('rect',{x,y:ty,width:48,height:23,fill,rx:3})
-      add('text',{x:x+4,y:ty+18,fill:'#102431','font-weight':700,'font-size':18}).textContent='#'+id
+      add('text',{x:x+4,y:ty+18,fill:'#fff','font-weight':700,'font-size':18}).textContent='#'+id
     }
   }
   $('photo').onload=annotatePhoto
