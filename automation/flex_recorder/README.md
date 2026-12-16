@@ -60,6 +60,24 @@ The [shared schema](world.schema.json) describes one read-only snapshot per alig
 
 The manifest lists hashes, counts, source clocks and overlap groups. Individual folders keep frame evidence (including unaligned buffers), images, pressure reads, events and states. An action summary alone yields no camera states. Keep sessions with the same `split_group` together, exclude secondary entries in `overlaps.jsonl` from scoring, and review for near-duplicates before splitting. The index detects exact vision repeats with equal source time, sequence and three image digests. Verification checks internal consistency against the manifest. Keep the original inputs for independent checks. The package is private and unlabeled.
 
+### Native rack recording and review
+
+Use a trusted [PR #15](https://github.com/KRATSZ/labscriptai-ot/pull/15) world-model directory, its calibrated profile and model export, the vision dependencies, and CPU PyTorch. Supply the local [OT2Eye model_tip checkpoint](https://github.com/bioinfo-tsukuba/ot2eye/tree/main/model/model_tip/weights). The reader checks the SHA-256 pinned in `tip_detector.py` before reading the tensor storage. No weights or field images are distributed here.
+
+From this directory, replay a folder containing `frames.jsonl` (integer index and corrected three-view times in ms) and original numbered top, side and front JPEGs. This path makes no camera requests.
+
+```sh
+python tip_capture.py NEW_PRIVATE_FOLDER --world-model PR15_WORLD_MODEL_DIR --config CALIBRATED_CONFIG --weights LOCAL_MODEL_TIP.pt --replay RAW_TRIPLETS
+```
+
+For a reserved camera-only session, replace `--replay RAW_TRIPLETS` with `--live-seconds 120`. This requests frames from the local measurement service on port 8927 and can occupy cameras. The dedicated recorder targets ten samples per second. The regular viewer keeps its own cadence. The recorder distinguishes synchronized pairs, selected samples and published frames. It cannot account for frames lost before camera pairing.
+
+Open `index.html` beside `tips.jsonl`, `source.json` and `crops/`. Each PNG preserves the decoded top JPEG pixels before rectification or thumbnail scaling. The 384 × 288 detector input is created separately. Use the source digest, capture times and crop origin to audit the corresponding image. Keep all recordings private.
+
+- Only directly matched tip racks with an unambiguous catalog definition and a supported 8 × 12 grid are eligible. A completely unsupported outer edge can invalidate the grid, including on an actual partially empty rack.
+- A position needs four agreeing votes including the latest in a five-sample window. Visibility loss, reacquisition, a jump in projected position, a missing selected sample or a tracking restart clears evidence. The initial window takes about 0.4 s at ten samples per second, plus processing.
+- The ring and dark labels describe image features. All physical tip occupancy, usage history and A1 orientation remain unknown. Low resolution, shadows and hand occlusion may suppress or mislead observations. No automatic changes to the world inventory are made.
+
 ### Optional static rack inspection
 
 With the same calibrated observation environment and fixed-reference rectangles used for the recording, select slots containing stationary 8 × 12 grids with 9 mm spacing.
