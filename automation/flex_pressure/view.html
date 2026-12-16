@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Flex · Pressure diagnostic</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f3f6fa;
+      color: #162339;
+      font:
+        18px/1.45 system-ui,
+        sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main {
+      max-width: 1150px;
+      margin: auto;
+      padding: 32px 22px;
+    }
+    header,
+    .row {
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    h1 {
+      font-size: clamp(29px, 4.2vw, 46px);
+      margin: 10px 0 2px;
+      letter-spacing: -0.035em;
+    }
+    h2 {
+      font-size: 22px;
+      margin: 0;
+    }
+    p {
+      margin: 5px 0;
+      color: #425471;
+    }
+    a,
+    .blue {
+      color: #125cd2;
+      font-weight: 650;
+    }
+    section,
+    .stat {
+      background: white;
+      border: 1px solid #d8e2ed;
+      border-radius: 16px;
+      padding: 20px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin: 22px 0 14px;
+    }
+    .stat b {
+      display: block;
+      font-size: 34px;
+      color: #154fae;
+    }
+    section {
+      margin: 14px 0;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 245px;
+      touch-action: pan-y;
+      cursor: crosshair;
+    }
+    input {
+      width: 100%;
+      accent-color: #1464de;
+      margin: 12px 0;
+    }
+    output {
+      display: block;
+      background: #edf4ff;
+      padding: 12px;
+      border-radius: 9px;
+      color: #133d80;
+      font-weight: 600;
+    }
+    footer {
+      font-size: 15px;
+      color: #526581;
+    }
+    small {
+      font-size: 16px;
+      color: #526581;
+    }
+    button {
+      color: white;
+      border: 0;
+      background: #145ac6;
+      border-radius: 10px;
+      font: inherit;
+      padding: 8px 19px;
+      cursor: pointer;
+    }
+    @media (max-width: 730px) {
+      .stats {
+        grid-template-columns: 1fr;
+      }
+      .stat {
+        padding: 13px;
+      }
+      .stat b {
+        font-size: 26px;
+      }
+      main {
+        padding: 18px 12px;
+      }
+      section {
+        padding: 14px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <span class="blue"
+        >FLEX &nbsp; / &nbsp; IDLE TEST &nbsp; • &nbsp; RECORDED</span
+      ><small>@@time@@</small>
+    </header>
+    <h1>Pressure diagnostic</h1>
+    <p>Left sensor · No tip · Stationary instrument</p>
+    <div class="stats">
+      <div class="stat">
+        Pressure read rate<b id="hz"></b><small id="count"></small>
+      </div>
+      <div class="stat">
+        Read duration · P95<b id="request"></b
+        ><small>Robot request to return</small>
+      </div>
+      <div class="stat">
+        CAN values verified<b id="can"></b
+        ><small>Ordered response comparison</small>
+      </div>
+    </div>
+    <section>
+      <div class="row">
+        <h2>Pressure · driver output</h2>
+        <button id="play">Play replay</button>
+      </div>
+      <canvas
+        id="chart"
+        aria-label="Pressure readings and camera group times"
+      ></canvas>
+      <input
+        id="slider"
+        type="range"
+        value="0"
+        min="0"
+        step="1"
+        aria-label="Select time"
+      /><output id="detail"></output>
+      <p class="camera">
+        Each gray tick marks a three-camera group. Move the slider to compare
+        the top frame with its nearest pressure reading.
+      </p>
+    </section>
+    <section>
+      <h2>What the timestamps tell us</h2>
+      <p id="timing"></p>
+      <p>@@can@@</p>
+      <p>
+        The test used repeated single reads targeting 30 Hz. No motion event,
+        raw ADC stream or physical synchronization was measured.
+      </p>
+    </section>
+    <footer class="row">
+      <a class="camera" href="matched.csv">View matched timestamps (CSV)</a
+      ><a href="pressure.jsonl">All pressure reads (JSONL)</a>
+      <span
+        >Gao, Yuan et al. LabscriptAI · bioRxiv 2025 ·
+        <a href="https://doi.org/10.1101/2025.09.30.679666"
+          >10.1101/2025.09.30.679666</a
+        ></span
+      >
+    </footer>
+  </main>
+  <script>
+    const data = /*DATA*/ null;
+    const { trace, marks, stats } = data;
+    const cameras = marks.length > 0;
+    if (!cameras) {
+      document.querySelectorAll(".camera").forEach((el) => (el.hidden = true));
+      trace.forEach(([t], i) => marks.push([t, i]));
+    }
+    const label = (id, text) =>
+      (document.getElementById(id).textContent = text);
+    label("hz", stats.hz + " Hz");
+    label("count", stats.n + " readings in " + stats.seconds + " s");
+    label("request", stats.request_p95_ms + " ms");
+    label(
+      "can",
+      stats.can_matches === null
+        ? "Unverified"
+        : stats.can_matches + " / " + stats.n,
+    );
+    label(
+      "timing",
+      cameras
+        ? stats.camera_groups +
+            " groups within a 50 ms window. Camera spread P95 was " +
+            stats.span_p95_ms +
+            " ms. The gap from top frame to nearest read midpoint was " +
+            stats.nearest_abs_p95_ms +
+            " ms at P95. The clock interval half-width was " +
+            stats.clock_half_width_ms +
+            " ms across " +
+            stats.probes +
+            " probes, assuming a stable offset and a timestamp within each request. Exposure and conversion delays are unknown."
+        : "Pressure only. Times are the midpoints of the robot-side read intervals.",
+    );
+    const chart = document.querySelector("#chart"),
+      s = document.querySelector("#slider"),
+      btn = document.querySelector("#play"),
+      out = document.querySelector("#detail");
+    s.max = marks.length - 1;
+    const duration = trace.at(-1)[0],
+      v = trace.map((r) => r[1]),
+      low = Math.min(...v) - 0.02,
+      high = Math.max(...v) + 0.02;
+    let playing = false,
+      base = 0;
+    function draw() {
+      const c = chart.getContext("2d"),
+        d = devicePixelRatio || 1,
+        w = chart.clientWidth,
+        h = chart.clientHeight;
+      chart.width = w * d;
+      chart.height = h * d;
+      c.scale(d, d);
+      c.font = "14px system-ui";
+      const X = (t) => 62 + ((w - 80) * t) / duration,
+        Y = (a) => 15 + ((h - 90) * (high - a)) / (high - low);
+      function line(x, y, x1, y1, col, l = 1) {
+        c.beginPath();
+        c.strokeStyle = col;
+        c.lineWidth = l;
+        c.moveTo(x, y);
+        c.lineTo(x1, y1);
+        c.stroke();
+      }
+      for (let i = 0; i <= 4; i++) {
+        const z = low + ((high - low) * i) / 4;
+        line(62, Y(z), w - 18, Y(z), "#dee6f0");
+        c.fillStyle = "#485f7b";
+        c.fillText(z.toFixed(2), 3, Y(z) + 5);
+      }
+      for (
+        let i = 0;
+        i <= duration;
+        i += Math.max(w < 530 ? 4 : 2, Math.ceil(duration / 8))
+      )
+        c.fillText(i + "s", X(i) - 8, h - 6);
+      if (cameras)
+        for (const [t] of marks) line(X(t), h - 52, X(t), h - 34, "#a3b3c8");
+      c.beginPath();
+      c.strokeStyle = "#1b65da";
+      c.lineWidth = 1.7;
+      for (const [t, a] of trace) c.lineTo(X(t), Y(a));
+      c.stroke();
+      const [time, j, span, gap] = marks[+s.value],
+        [rt, a, req] = trace[j];
+      line(X(time), 7, X(time), h - 30, "#182c48", 2);
+      c.fillStyle = "#1464de";
+      c.beginPath();
+      c.arc(X(rt), Y(a), 5, 0, 2 * Math.PI);
+      c.fill();
+      out.textContent = cameras
+        ? "Frame group " +
+          (+s.value + 1) +
+          " / " +
+          marks.length +
+          "   ·   " +
+          time.toFixed(3) +
+          " s   ·   Pressure " +
+          a.toFixed(4) +
+          "   ·   Gap " +
+          Math.abs(gap).toFixed(1) +
+          " ms   ·   Camera span " +
+          span.toFixed(1) +
+          " ms"
+        : "Read " +
+          (j + 1) +
+          " / " +
+          trace.length +
+          " · " +
+          rt.toFixed(3) +
+          " s · Pressure " +
+          a.toFixed(4) +
+          " · Request " +
+          req.toFixed(1) +
+          " ms";
+    }
+    function stop() {
+      playing = false;
+      btn.textContent = "Play replay";
+    }
+    function place(t) {
+      let i = marks.findIndex((m) => m[0] >= t);
+      if (i < 0) i = marks.length - 1;
+      if (i > 0 && Math.abs(marks[i - 1][0] - t) < Math.abs(marks[i][0] - t))
+        i--;
+      s.value = i;
+      draw();
+    }
+    function step() {
+      if (!playing) return;
+      let t = (performance.now() - base) / 1000;
+      place(t);
+      if (t >= marks.at(-1)[0]) stop();
+      else requestAnimationFrame(step);
+    }
+    btn.onclick = () => {
+      if (playing) return stop();
+      if (+s.value === marks.length - 1) s.value = 0;
+      playing = true;
+      base = performance.now() - marks[+s.value][0] * 1000;
+      btn.textContent = "Pause";
+      step();
+    };
+    s.oninput = () => {
+      stop();
+      draw();
+    };
+    chart.onclick = (e) => {
+      stop();
+      place(((e.offsetX - 62) / (chart.clientWidth - 80)) * duration);
+    };
+    window.onresize = draw;
+    draw();
+  </script>
+</html>
