@@ -21,7 +21,10 @@ def rim(im, poses, half):
     )
     dx, dy = dx.astype("f").ravel(), dy.astype("f").ravel()
     values = cv.remap(im, x + 40 + dx * u - dy * v, 460 - y - dx * v - dy * u, cv.INTER_LINEAR)
-    bands = values.reshape(len(x), -1, 2, 2, 2).mean((1, 4))
+    # Sum the uint8 samples along each strip before reducing the two
+    # adjacent pixels. The 30-sample means remain identical.
+    strips = values.reshape(len(x), -1, 8).sum(axis=1, dtype=np.int32)
+    bands = (strips[:, ::2] + strips[:, 1::2]).reshape(-1, 2, 2) / 30
     return (bands[:, :, 1] - bands[:, :, 0]).min(1)
 
 
@@ -77,8 +80,11 @@ class RimVerifier:
         seeds = []
         for a in dict.fromkeys([0, 90, angle, *self.angles]):
             corr = cv.matchTemplate(hi, pattern(12, 9, a, 0.75), cv.TM_CCORR_NORMED)
+            strong = corr >= 0.39
+            if not strong.any():
+                continue
             for j, i in zip(
-                *np.nonzero((corr >= 0.39) & (corr == cv.dilate(corr, np.ones((61, 61), np.uint8))))
+                *np.nonzero(strong & (corr == cv.dilate(corr, np.ones((61, 61), np.uint8))))
             ):
                 seeds.append(
                     (corr[j, i], round((i + 48) / 0.75 - 40), round(460 - (j + 48) / 0.75), a)
@@ -86,10 +92,17 @@ class RimVerifier:
         self.angles = []
         if not seeds:
             return []
-        top_rings = response(top, 9)
+        top_rings = None
         side_rings = {}
         found = []
         for _, x, y, a in sorted(seeds, reverse=True)[:4]:
+            # Reject a duplicate only if even the farthest corner of its
+            # search window lies inside an accepted center's exclusion disc.
+            if any(
+                np.hypot(abs(x - g["center"][0]) + 13, abs(y - g["center"][1]) + 13) < 60
+                for g in found
+            ):
+                continue
             poses = grid(
                 np.arange(x - 13, x + 14), np.arange(y - 13, y + 14), a + np.arange(-3, 4, 1.5)
             )
@@ -99,6 +112,8 @@ class RimVerifier:
             if not valid.any():
                 continue
             poses = poses[valid]
+            if top_rings is None:
+                top_rings = response(top, 9)
             vals, scores = samples(top_rings, 12, poses)
             # The bright border itself can dominate the outside-ring penalty.
             # The separate rim check allows more weight on the inner rings.

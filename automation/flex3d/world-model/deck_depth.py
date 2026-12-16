@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2 as cv
 import numpy as np
+
 from deck_calibration import VIEWS
 
 
@@ -31,14 +32,24 @@ def box(a):
 def stats(im, m):
     a = cv.remap(im, *m, cv.INTER_LINEAR, borderMode=cv.BORDER_REPLICATE).astype("f")
     mean = box(a)
-    std = cv.sqrt(cv.max(box(a * a) - mean * mean, 0))
+    # Reuse the temporary variance volume. Each plane sweep has over a
+    # million entries; the original image and mean are shared by both pairs.
+    std = box(a * a)
+    std -= mean * mean
+    np.maximum(std, 0, out=std)
+    cv.sqrt(std, dst=std)
     return a, mean, std
 
 
 def ncc(left, right):
     a, b, c = left
     d, e, f = right
-    return (box(a * d) - b * e) / cv.max(c * f, 55)
+    score = box(a * d)
+    score -= b * e
+    scale = c * f
+    np.maximum(scale, 55, out=scale)
+    score /= scale
+    return score
 
 
 class Sweep:
@@ -48,10 +59,11 @@ class Sweep:
         self.maps = {
             k: rectmap(c, x, y[:, None], z[:, None, None]) for k in VIEWS for c in [cams[k]]
         }
-        self.valid = {}
+        self.pixels = np.indices((len(y), len(x)))
+        self.invalid = {}
         for k, (uv, frac) in self.maps.items():
             w, h = cams[k].size
-            self.valid[k] = cv.inRange(uv, (7, 7), (w - 8, h - 8))
+            self.invalid[k] = cv.inRange(uv, (7, 7), (w - 8, h - 8)) == 0
         self.pool = ThreadPoolExecutor(3)
 
     def cloud(self, ims):
@@ -63,21 +75,21 @@ class Sweep:
         if len(keys) == 2:
             # One independent correlation only. No three-view agreement bonus.
             s = ncc(*patches)
-            s[self.valid[keys[1]] == 0] = 0
+            s[self.invalid[keys[1]]] = 0
         else:
             a, b, c = patches
             left = proc.submit(ncc, a, b)
             r = ncc(a, c)
             l = left.result()
-            l[self.valid["side"] == 0] = 0
-            r[self.valid["front"] == 0] = 0
+            l[self.invalid["side"]] = 0
+            r[self.invalid["front"]] = 0
             s = cv.max(l, r) + cv.max(cv.min(l, r), 0) * 0.25
-        s[self.valid["top"] == 0] = 0
+        s[self.invalid["top"]] = 0
         s = s.reshape(dims)
         s[:, :4] = 0
         s[:, -4:] = 0
         ix = np.argmax(s, 0)
-        yy, xx = np.indices(ix.shape)
+        yy, xx = self.pixels
         best = s[ix, yy, xx]
         # accept high, unique correlations on visible surfaces
         for j in (-2, -1, 0, 1, 2):
@@ -89,12 +101,16 @@ class Sweep:
         ok = (support >= 6) & (abs(mean - ix) < 1.6) & mask & (ix >= 2)
         # Keep only coherent islands at a common height, not isolated specular peaks.
         kept = np.zeros_like(ok)
-        for i in np.unique(ix[ok]):
-            if i < 3:
+        counts = np.bincount(ix[ok], minlength=len(z))
+        levels = ix.astype(np.int16)
+        for i in np.flatnonzero(counts):
+            # Even a fully connected layer needs 20 points in its three slices.
+            if i < 3 or counts[i - 1 : i + 2].sum() < 20:
                 continue
-            region = (abs(ix.astype(np.int16) - i) <= 1) & ok
+            region = (abs(levels - int(i)) <= 1) & ok
             _count, labels, components, _ = cv.connectedComponentsWithStats(region.astype(np.uint8))
-            kept |= (ix == i) & region & (components[labels, cv.CC_STAT_AREA] >= 20)
+            large = components[:, cv.CC_STAT_AREA] >= 20
+            kept |= (ix == i) & region & large[labels]
         return np.stack((x[xx[kept]], y[yy[kept]], z[ix[kept]]), 1)
 
     def close(self):

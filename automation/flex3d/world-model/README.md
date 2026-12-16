@@ -6,6 +6,8 @@ When several grid angles score nearly equally from above, the rim detector check
 
 For a briefly missed grid, `continued` carries the last measured pose for at most 300 ms after two stable observations. Current texture must agree in the top view and at least one other view. A conflicting image, changed occupant or confirmed empty area cancels the estimate. Continued items cannot train the catalog, refresh their own age or supply measured points.
 
+A truncated camera response clears the current observation. Recovery pairs fresh frames and starts a new `tracking_epoch`. IDs from different epochs are not interchangeable. A long poll with no new image does not by itself restart tracking.
+
 ## Add a compatible object
 
 1. Copy its Opentrons definition JSON into `EXPORT/definitions/` and restart the viewer. Definitions in the exported analysis are also indexed. The key is `parameters.loadName`. Conflicting definitions fail at startup.

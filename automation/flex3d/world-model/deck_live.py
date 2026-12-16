@@ -5,16 +5,18 @@ import base64
 import json
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Empty, Full, Queue
 from tempfile import TemporaryDirectory
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import monotonic, sleep
 from urllib.request import Request, urlopen
 
 import cv2 as cv
 import numpy as np
+
 from deck_calibration import VIEWS, Triplets
 from deck_catalog import load_catalog
 from deck_sync import package, read
@@ -109,6 +111,7 @@ class Bridge:
         self.latest = None
         self.running = False
         self.index = 0
+        self.tracking_epoch = 0
         self.journal = journal
         self.confirmed = {}
         self.overlay_until = dict.fromkeys(VIEWS, 0.0)
@@ -189,132 +192,168 @@ class Bridge:
                 else "Waiting for synchronized frames"
             }
 
-    def watch(self, k, queue):
+    def _invalidate(self, phase=None, stop=None):
+        with self.lock:
+            if stop is not None:
+                stop.set()
+            self.latest = None
+            self.confirmed.clear()
+            if phase:
+                self.phase = phase
+
+    def _reset_tracking(self):
+        # Only the inference thread touches the model. Twin.observe uses last=None
+        # to reset evidence, stationary estimates and cached proposals.
+        self.tracking_epoch += 1
+        self.model.last = None
+        self.wide.reset()
+        self.model.arrays.last = []
+        if self.model.changes:
+            self.model.changes.memory.clear()
+
+    def watch(self, k, queue, stop):
         last = ""
-        while monotonic() < self.deadline:
+        while not stop.is_set() and monotonic() < self.deadline:
             try:
                 req = Request(
                     "http://127.0.0.1:8927/frame/" + k,
                     headers={"X-View": "local", "X-Seq": last, "X-Wait": "1"},
                 )
                 with urlopen(req, timeout=1.5) as response:
-                    if response.status != 200:
-                        sleep(0.08)
-                        continue
                     h = response.headers
-                    if h["X-Device"] != self.profile["device_names"][k]:
-                        self.phase = "Camera mismatch. Check the calibrated devices."
-                        sleep(0.5)
+                    if response.status == 204 and h.get("X-State") is None:
+                        # The long poll expired without a new capture.
+                        stop.wait(0.08)
                         continue
+                    if response.status != 200:
+                        return self._invalidate("Camera disconnected. Retrying…", stop)
+                    if h["X-Device"] != self.profile["device_names"][k]:
+                        return self._invalidate(
+                            "Camera mismatch. Check the calibrated devices.", stop
+                        )
                     last = h["X-Seq"]
                     stamp = int(h["X-Capture"])
                     age = int(h["X-Age"])
                     if stamp < 0 or not 0 <= age < 300:
+                        stop.wait(0.08)
                         continue
                     queue.put_nowait((k, stamp, (monotonic() - age / 1000, response.read())))
             except Full:
                 continue
-            except (OSError, ValueError, KeyError, TypeError):
-                self.phase = "Camera disconnected. Retrying…"
-                sleep(0.25)
+            except (HTTPException, OSError, ValueError, KeyError, TypeError):
+                # IncompleteRead is an HTTPException, not an OSError. Drop this
+                # whole group, including any peer responses still in flight.
+                return self._invalidate("Camera disconnected. Retrying…", stop)
 
     def run(self):
         try:
-            queue = Queue(maxsize=10)
-            triplets = Triplets(self.profile["offset_ms"])
-            samples = deque(maxlen=60)
-            self.model.last = None
-            self.wide.reset()
-            self.model.arrays.last = []
-            if self.model.changes:
-                self.model.changes.memory.clear()
-            with ThreadPoolExecutor(3) as pool:
-                jobs = [pool.submit(self.watch, k, queue) for k in VIEWS]
-                while monotonic() < self.deadline and not any(j.done() for j in jobs):
+            while monotonic() < self.deadline:
+                stop = Event()
+                with ThreadPoolExecutor(3) as pool:
                     try:
-                        row = queue.get(timeout=0.25)
-                    except Empty:
-                        continue
-                    # Drain pending frames before inference. A slow update must not
-                    # generate a growing backlog of old observations.
-                    rows = [row]
-                    while not queue.empty():
-                        rows.append(queue.get_nowait())
-                    resets = triplets.resets
-                    group = None
-                    for row in rows:
-                        pair = triplets.push(*row)
-                        if pair:
-                            group = pair
-                    if triplets.resets != resets:
-                        self.latest = None
-                        self.model.last = None
-                        self.wide.reset()
-                        self.model.arrays.last = []
-                        if self.model.changes:
-                            self.model.changes.memory.clear()
-                        samples.clear()
-                        continue
-                    if not group:
-                        continue
-                    times, items = group
-                    received = min(t for t, _ in items.values())
-                    if monotonic() - received > 0.28:
-                        continue
-                    jpg = {k: items[k][1] for k in VIEWS}
-                    try:
-                        frame = self.model.observe(times, jpg)
-                        photos = dict(zip(VIEWS, self.model.pool.map(thumbnail, jpg.values())))
-                        frame["photos"] = photos
-                        # Retain raw-to-calibrated registration with the
-                        # thumbnails so replay can reproduce the same rays.
-                        frame["registration"] = {
-                            k: m.tolist() for k, m in self.model.transforms.items() if m is not None
-                        }
-                        started = monotonic()
-                        self.wide.update(
-                            frame,
-                            lambda k, photos=photos: decode_thumbnail(photos[k]),
-                            self.model.transforms,
-                            self.model.evidence.active,
-                        )
-                        frame["compute_ms"] = round(
-                            frame["compute_ms"] + (monotonic() - started) * 1000, 1
-                        )
-                    except (ValueError, cv.error, np.linalg.LinAlgError) as exc:
-                        self.latest = None
-                        self.phase = "Invalid frame or alignment. Check camera placement."
-                        print(type(exc).__name__, str(exc)[:110], flush=True)
-                        continue
-                    # Only perform the colour warp for active overlay readers.
-                    with self.lock:
-                        used = [k for k in frame["views"] if self.overlay_until[k] > monotonic()]
-                    frame["aligned"] = dict(
-                        zip(
-                            used,
-                            self.model.pool.map(
-                                lambda k, jpg=jpg: comparison_frame(
-                                    self.comparison, k, jpg[k], self.model.transforms[k]
-                                ),
-                                used,
-                            ),
-                        )
-                    )
-                    samples.append(monotonic())
-                    frame["hz"] = (
-                        round((len(samples) - 1) / (samples[-1] - samples[0]), 1)
-                        if len(samples) > 2
-                        else None
-                    )
-                    with self.lock:
-                        self.phase = "Streaming"
-                        self.apply_confirmations(frame)
-                        self.index += 1
-                        self.latest = (received, frame)
+                        self._stream(pool, stop)
+                    finally:
+                        # Signal peers BEFORE joining. Clients can keep extending
+                        # the viewer deadline while a failed watcher is exiting.
+                        self._invalidate(stop=stop)
+                if monotonic() < self.deadline:
+                    sleep(0.25)
         finally:
             with self.lock:
                 self.latest = None
                 self.running = False
+
+    def _stream(self, pool, stop):
+        self._reset_tracking()
+        queue = Queue(maxsize=10)
+        triplets = Triplets(self.profile["offset_ms"])
+        samples = deque(maxlen=60)
+        jobs = [pool.submit(self.watch, k, queue, stop) for k in VIEWS]
+        while not stop.is_set() and monotonic() < self.deadline and not any(j.done() for j in jobs):
+            try:
+                row = queue.get(timeout=0.25)
+            except Empty:
+                continue
+            # Drain pending frames before inference. A slow update must not
+            # generate a growing backlog of old observations.
+            rows = [row]
+            while not queue.empty():
+                rows.append(queue.get_nowait())
+            resets = triplets.resets
+            group = None
+            for row in rows:
+                pair = triplets.push(*row)
+                if pair:
+                    group = pair
+            if triplets.resets != resets:
+                self._invalidate("Camera clock restarted. Waiting for synchronized frames.")
+                self._reset_tracking()
+                samples.clear()
+                continue
+            if not group or stop.is_set():
+                continue
+            times, items = group
+            received = min(t for t, _ in items.values())
+            if monotonic() - received > 0.28:
+                continue
+            jpg = {k: items[k][1] for k in VIEWS}
+            try:
+                frame = self.model.observe(times, jpg)
+                frame["tracking_epoch"] = self.tracking_epoch
+                photos = dict(zip(VIEWS, self.model.pool.map(thumbnail, jpg.values())))
+                frame["photos"] = photos
+                # Retain raw-to-calibrated registration with the
+                # thumbnails so replay can reproduce the same rays.
+                frame["registration"] = {
+                    k: m.tolist() for k, m in self.model.transforms.items() if m is not None
+                }
+                started = monotonic()
+                self.wide.update(
+                    frame,
+                    lambda k, photos=photos: decode_thumbnail(photos[k]),
+                    self.model.transforms,
+                    self.model.evidence.active,
+                )
+                frame["compute_ms"] = round(
+                    frame["compute_ms"] + (monotonic() - started) * 1000, 1
+                )
+            except (ValueError, cv.error, np.linalg.LinAlgError) as exc:
+                self._invalidate("Invalid frame or alignment. Check camera placement.")
+                self._reset_tracking()
+                samples.clear()
+                print(type(exc).__name__, str(exc)[:110], flush=True)
+                continue
+            # Only perform the colour warp for active overlay readers.
+            with self.lock:
+                used = [k for k in frame["views"] if self.overlay_until[k] > monotonic()]
+            frame["aligned"] = dict(
+                zip(
+                    used,
+                    self.model.pool.map(
+                        lambda k, jpg=jpg: comparison_frame(
+                            self.comparison, k, jpg[k], self.model.transforms[k]
+                        ),
+                        used,
+                    ),
+                )
+            )
+            samples.append(monotonic())
+            frame["hz"] = (
+                round((len(samples) - 1) / (samples[-1] - samples[0]), 1)
+                if len(samples) > 2
+                else None
+            )
+            with self.lock:
+                # A watcher may have disconnected while inference was in flight.
+                if stop.is_set() or monotonic() >= self.deadline:
+                    break
+                self.phase = "Streaming"
+                self.apply_confirmations(frame)
+                self.index += 1
+                self.latest = (received, frame)
+        for job in jobs:
+            if job.done():
+                job.result()
 
 
 def snapshot(config, folder, output):

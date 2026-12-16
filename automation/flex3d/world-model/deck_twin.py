@@ -312,8 +312,13 @@ class Twin:
             board["slot"] = self.slot(board["center"])
             local = (cloud - board["center"]) @ np.asarray(board["rotation"]).T
             cloud = cloud[~(abs(local) < [*((np.array(self.extent) / 2) + 6), 10]).all(1)]
-        verified = [g for fit in fits for g in fit.result()]
-        arrays = self.arrays.find(images, cloud, candidates.result(), unambiguous(verified))
+
+        def verified_rims():
+            # Wait for the other height searches only when the elevated-plane
+            # candidates are ready. Always merge in catalog order.
+            yield from unambiguous([g for fit in fits for g in fit.result()])
+
+        arrays = self.arrays.find(images, cloud, candidates.result(), verified_rims())
         top, masks = color.result() if color else (None, [])
         if self.catalog:
             annotate(self.catalog, arrays, self.cams["top"], top)

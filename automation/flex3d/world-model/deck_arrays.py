@@ -4,10 +4,11 @@ from functools import lru_cache
 
 import cv2 as cv
 import numpy as np
+
 from deck_depth import available_views, rectmap
 
 
-@lru_cache(maxsize=96)
+@lru_cache(maxsize=128)
 def pattern(n, pitch, yaw=0, step=1):
     axis = np.arange(-int(64 * step), int(64 * step) + 1) / step
     x, y = np.meshgrid(axis, axis)
@@ -22,15 +23,20 @@ def pattern(n, pitch, yaw=0, step=1):
     return k.astype("f")
 
 
-def response(im, p):
+@lru_cache(maxsize=2)
+def _ring_kernel(p):
     r = int(np.ceil(0.5 * p))
     q = np.arange(-r, r + 1)
     rr = np.hypot(q[:, None], q[None, :]) / p
     k = np.exp(-(((rr - 0.33) / 0.095) ** 2))
     v = np.exp(-((rr / 0.155) ** 2))
-    w = (k / k.sum() - v / v.sum()).astype("f")
-    s = cv.filter2D(im, cv.CV_32F, w)
-    return np.clip(s / 28, 0, 1)
+    return (k / k.sum() - v / v.sum()).astype("f")
+
+
+def response(im, p):
+    s = cv.filter2D(im, cv.CV_32F, _ring_kernel(p))
+    s /= 28
+    return np.clip(s, 0, 1, out=s)
 
 
 @lru_cache(maxsize=2)
@@ -49,7 +55,8 @@ def samples(r, n, poses):
     co = np.cos(np.deg2rad(angle)) * (108 / n)
     a, b = c.astype("f").T
     m = cv.remap(r, x + 40 + a * co - b * s, 460 - y - a * s - b * co, 1)
-    return m[:, mask], m[:, mask].mean(1) - m[:, ~mask].mean(1) * 0.9
+    inside = m[:, mask]
+    return inside, inside.mean(1) - m[:, ~mask].mean(1) * 0.9
 
 
 def frame_edges(im, poses):
@@ -117,7 +124,10 @@ class Arrays:
             hi /= cv.sqrt(cv.GaussianBlur(hi * hi, (0, 0), 4) + 36)
             for angle in dict.fromkeys(angles):
                 m = cv.matchTemplate(hi, pattern(n, 108 / n, angle, 0.75), cv.TM_CCORR_NORMED)
-                y, x = np.where((m == cv.dilate(m, np.ones((61, 61), np.uint8))) & (m > 0.185))
+                strong = m > 0.185
+                if not strong.any():
+                    continue
+                y, x = np.where((m == cv.dilate(m, np.ones((61, 61), np.uint8))) & strong)
                 for i, j in zip(x, y):
                     yield (
                         float((i + 48) / 0.75 - 40),
@@ -137,6 +147,21 @@ class Arrays:
         auxiliary = available_views(ims)[1:]
         if views.keys() != ims.keys():
             raise ValueError("Prepared views do not match aligned images")
+        # Share rectified planes within this frame only. Different seed regions
+        # still need their own response near the filter boundaries.
+        planes = {}
+
+        def plane(k, z):
+            key = k, z
+            if key not in planes:
+                u, v, h = self.cams[k].eye
+                scale = (h - z) / (h - 48)
+                affine = np.float32(
+                    [[scale, 0, (u + 40) * (1 - scale)], [0, scale, (460 - v) * (1 - scale)]]
+                )
+                planes[key] = cv.warpAffine(views[k], affine, (550, 500))
+            return planes[key]
+
         # A tall rack has a different pixel pitch. Re-search the strongest
         # elevated plane only when it is independently supported by depth.
         high = points[points[:, 2] >= 86, 2]
@@ -145,10 +170,7 @@ class Arrays:
             if np.count_nonzero(abs(high - z) <= 3) >= 35:
                 u, v, h = self.cams["top"].eye
                 scale = (h - z) / (h - 48)
-                affine = np.float32(
-                    [[scale, 0, (u + 40) * (1 - scale)], [0, scale, (460 - v) * (1 - scale)]]
-                )
-                elevated = cv.warpAffine(views["top"], affine, (550, 500))
+                elevated = plane("top", z)
                 extra = [
                     (u + (x - u) / scale, v + (y - v) / scale, n, yaw, w)
                     for x, y, n, yaw, w in self.seeds(elevated, upper=True)
@@ -161,17 +183,11 @@ class Arrays:
         def ring(k, z, n):
             key = k, z, n, left, bottom
             if key not in cache:
-                u, v, h = self.cams[k].eye
-                scale = (h - z) / (h - 48)
-                M = np.float32(
-                    [[scale, 0, (u + 40) * (1 - scale)], [0, scale, (460 - v) * (1 - scale)]]
-                )
-                image = cv.warpAffine(views[k], M, (550, 500))
+                image = plane(k, z)
                 out = np.zeros_like(image, dtype="f")
                 roi = np.s_[bottom : bottom + 200, left : left + 200]
                 out[roi] = response(image[roi], 108 / n)
                 cache[key] = out
-                cache["image", k, z] = image
             return cache[key]
 
         for x, y, n, angle, w in seeds[:12]:
@@ -196,10 +212,13 @@ class Arrays:
             )
             top = ring("top", z, n)
             _, scores = samples(top, n, poses)
+            # Even the winner must pass this raw score after reranking.
+            if scores.max() < 0.42:
+                continue
             rank = scores - 0.002 * np.hypot(poses[:, 0] - x, poses[:, 1] - y)
             if n == 12:
                 ids = np.argpartition(rank, -48)[-48:]
-                image = cache["image", "top", z]
+                image = planes["top", z]
                 rank[ids] += 0.24 * frame_edges(image, poses[ids]) + 0.76 * ring_contrast(
                     image, poses[ids], n
                 )
@@ -238,7 +257,7 @@ class Arrays:
             roi = np.s_[max(0, v - 82) : v + 83, max(0, u - 82) : u + 83]
 
             def edges(k, z=z, roi=roi):
-                return cv.Canny(cache["image", k, z][roi], 38, 86)
+                return cv.Canny(planes[k, z][roi], 38, 86)
 
             supporting_edges = edges(auxiliary[0])
             if len(auxiliary) == 2:
