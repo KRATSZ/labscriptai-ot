@@ -80,9 +80,13 @@ if(twin){
   // still. Moving observations continue to use actual 3D depth testing.
   for(const obj of [cloud,board,holes,corners,contours,patches])obj.layers.set(1)
   for(const obj of scene.children)if(obj.isLight)obj.layers.enable(1)
-  const target=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType})
-  target.samples=2
-  target.depthTexture=new THREE.DepthTexture(1,1)
+  function cadBuffer(){
+    const buf=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType})
+    buf.samples=2
+    buf.depthTexture=new THREE.DepthTexture(1,1)
+    return buf
+  }
+  let target=cadBuffer(),spare=null,spareView=''
   const backdrop=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({
     uniforms:{base:{value:target.texture},depth:{value:target.depthTexture}},
     vertexShader:'varying vec2 coord; void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}',
@@ -105,13 +109,31 @@ if(twin){
     draw=cam=>{
       cam.updateMatrixWorld()
       const size=renderer.getDrawingBufferSize(new THREE.Vector2())
-      const stamp=[cadPose,size.x,size.y,...cam.matrixWorld.elements,...cam.projectionMatrix.elements,$('whole').getAttribute('aria-pressed')].join(',')
+      const stamp=[cadPose,bin?.visible,size.x,size.y,...cam.matrixWorld.elements,...cam.projectionMatrix.elements,$('whole').getAttribute('aria-pressed')].join(',')
       if(stamp!==previousView){
-        target.setSize(size.x,size.y)
-        renderer.setRenderTarget(target)
-        cam.layers.set(0)
-        renderer.render(scene,cam)
-        renderer.setRenderTarget(null)
+        // A rigid grid can alternate between nearby fits. Keep one additional
+        // exact colour/depth pair on small live canvases, never dynamic points.
+        const cache=live&&size.x*size.y<=1500000
+        const hit=cache&&spare&&stamp===spareView
+        if(cache&&previousView){
+          const old=target
+          target=spare||cadBuffer()
+          spare=old
+          spareView=previousView
+        }else if(!cache&&spare){
+          spare.dispose()
+          spare=null
+          spareView=''
+        }
+        if(!hit){
+          target.setSize(size.x,size.y)
+          renderer.setRenderTarget(target)
+          cam.layers.set(0)
+          renderer.render(scene,cam)
+          renderer.setRenderTarget(null)
+        }
+        backdrop.material.uniforms.base.value=target.texture
+        backdrop.material.uniforms.depth.value=target.depthTexture
         previousView=stamp
       }
       cam.layers.set(1)
@@ -357,7 +379,7 @@ if(twin){
     if(bin){
       const unchanged=slot=>!f?.changes?.[slot]||f?.changes?.[slot]==='restored'
       flat.visible=!!f&&unchanged('D1')
-      if(f&&bin.visible!==unchanged('A3')){bin.visible=unchanged('A3');previousView=''}
+      bin.visible=unchanged('A3')
     }
     for(const g of grids){
       const preview=chosen.get(String(g.id))
