@@ -1,0 +1,50 @@
+# Flex recording review
+
+Review one recorded moment across cameras, estimates of deck objects, pressure and CAN log times. The viewer runs on loopback, reads only selected local recordings and has no device controls. Each input is a separate session. No data or machine settings are bundled.
+
+## Capture and open
+
+Use Python 3.12. From the repository root, install the [pressure diagnostic](../flex_pressure/README.md) dependencies into an isolated environment. On the reserved Windows capture host, the opt-in command for a minute of pressure and camera images is
+
+```sh
+python automation/flex_pressure/acquire.py --capture --seconds 60 --cameras PROFILE.json --save-frames
+```
+
+The instrument must remain idle. Keep the folder private because all three views are saved, including pre-roll and post-roll. For offline review use the directory printed by the capture command. No robot connection is needed for the following steps.
+
+```sh
+python automation/flex_recorder/replay.py SESSION_DIRECTORY
+```
+
+Open [local review](http://127.0.0.1:8937/). Pass more directories or a command summary file to enable switching. Use the printed URL if overriding the port. Stop with Ctrl+C. Reload the page after restarting. Invalid recordings are skipped with an error in the terminal.
+
+- A pressure folder requires `pressure.jsonl`. Optional `can.json`, `paired.json` and `frames/` enable ordered response comparison, clock matching and image playback. A timestamp alone never supplies an image.
+- A [PR #15](https://github.com/KRATSZ/labscriptai-ot/pull/15) folder contains `observations.jsonl` and images named `00000-top.jpg`, `00000-side.jpg`, `00000-front.jpg`, etc. Pass `--model EXPORT_DIRECTORY` for the [PR #14](https://github.com/KRATSZ/labscriptai-ot/pull/14) cutaway with WebGL 2. Use a matching trusted export with scene, view, analysis, parts, catalog and flex_assets. The static modules, lid and tip contents are references. Only recognized array estimates and available measured surfaces update.
+- A `windows.json` file has a UTC epoch start in seconds and a list of windows, each containing relative start and end seconds and a map of CAN message counts. These recorded totals do not locate individual messages within the window.
+
+## Optional visual inference for a camera and pressure session
+
+Use the vision environment and a compatible PR #15 checkout and calibrated configuration. The observation command loads Python from that checkout. Use trusted local paths only.
+
+```sh
+python automation/flex_recorder/observe.py SESSION --world-model PR15_WORLD_MODEL_DIR --config CALIBRATED_CONFIG --output INFERRED.jsonl
+python automation/flex_recorder/replay.py SESSION --inferred SESSION INFERRED.jsonl --model PR14_EXPORT
+```
+
+If a small camera rotation invalidates registration, `--stationary` accepts a JSON object containing fixed reference rectangles per view (`top`, `side`, `front`). Each rectangle is [left, top, right, bottom] in calibration image pixels. Exclude movable objects. The optional fit tests withheld features. Recalibrate when the camera has translated or alignment fails. This check cannot verify physical dimensions or an object's identity. Each inferred row must match the original group index and all three raw time tags. Missing observations remain unknown.
+
+## Inspect and export
+
+Play, scrub, step with the arrow keys, zoom the pressure graph to two seconds or jump to events. Recorded intervals of at least 500 ms without camera updates are shown as gaps. The nearest pressure reading is available within 50 ms of the cursor. Its difference from the displayed top frame can be larger than the gap from that frame to its nearest read. Both differences use signed milliseconds. Clock bounds assume a stable offset and exclude sensor conversion and exposure delays.
+
+**Export moment** saves one JSON observation. **Export timeline** saves JSONL at distinct frame, read and event start times. Each row carries recording identity, relative milliseconds, available UTC reference, image filenames, pressure read boundaries (UTC nanosecond strings), matched CAN log time (relative ms), available track evidence and unknowns. The camera estimates use PR #15 deck millimeters and degrees. Do not treat repeated values at nearby cursor positions as extra sensor samples or use inferred poses as control inputs.
+
+Offline checks from the repository root
+
+```sh
+python -m unittest discover -s automation/flex_pressure
+python -m unittest discover -s automation/flex_recorder
+node --test automation/flex_recorder/test_state.mjs
+```
+
+[Research Citation License](../../LICENSE) · Gao, Yuan et al. “Autonomous Liquid-handling Robotics Scripting for Accessible and Responsible Protein Engineering.” bioRxiv, 2025. [DOI 10.1101/2025.09.30.679666](https://doi.org/10.1101/2025.09.30.679666).

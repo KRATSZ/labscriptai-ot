@@ -1,3 +1,4 @@
+param([switch]$SaveFrames, [switch]$LongCapture)
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -5,6 +6,11 @@ $null=[Windows.Media.Capture.MediaCapture,Windows.Media.Capture,ContentType=Wind
 $null=[Windows.Media.Capture.Frames.MediaFrameReader,Windows.Media.Capture,ContentType=WindowsRuntime]
 $null=[Windows.Media.Capture.MediaCaptureInitializationSettings,Windows.Media.Capture,ContentType=WindowsRuntime]
 $null=[Windows.Devices.Enumeration.DeviceInformation,Windows.Devices.Enumeration,ContentType=WindowsRuntime]
+if($SaveFrames){
+ $null=[Windows.Graphics.Imaging.BitmapEncoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+ $null=[Windows.Storage.Streams.InMemoryRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
+ $out=[Console]::OpenStandardOutput()
+}
 $generic=[System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object {$_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation*'}|Select-Object -First 1
 function Op($o,[Type]$t){
  $task=$generic.MakeGenericMethod($t).Invoke($null,@($o))
@@ -53,15 +59,42 @@ try{
  if($st.ToString() -ne 'Success'){throw $st}
  $clock=[Diagnostics.Stopwatch]::StartNew()
  $seen=0
- while($clock.Elapsed.TotalSeconds -lt 60){
+ # Include camera warm-up, kernel startup and the final clock probes.
+ $limit=if($LongCapture){120}else{60}
+ while($clock.Elapsed.TotalSeconds -lt $limit){
   $frame=$reader.TryAcquireLatestFrame()
   if(!$frame){if($clock.Elapsed.TotalSeconds -gt $seen+8){throw 'no frames'};Start-Sleep -Milliseconds 5;continue}
   $seen=$clock.Elapsed.TotalSeconds
   $at=-1
   if($null -ne $frame.SystemRelativeTime){$at=[long]($frame.SystemRelativeTime.Ticks/10000)}
   $tick=[long]([Diagnostics.Stopwatch]::GetTimestamp()*1000.0/[Diagnostics.Stopwatch]::Frequency)
-  $frame.Dispose()
-  if($at -ge 0){[Console]::WriteLine("$at $tick")}
+  $bmp=$null
+  $ms=$null
+  $stream=$null
+  try{
+   if($at -ge 0 -and $SaveFrames){
+    $bmp=$frame.VideoMediaFrame.SoftwareBitmap
+    if(!$bmp){throw 'no bitmap'}
+    $ms=[Windows.Storage.Streams.InMemoryRandomAccessStream]::new()
+    $enc=Op ([Windows.Graphics.Imaging.BitmapEncoder]::CreateAsync([Windows.Graphics.Imaging.BitmapEncoder]::JpegEncoderId,$ms)) ([Windows.Graphics.Imaging.BitmapEncoder])
+    $enc.SetSoftwareBitmap($bmp)
+    $w=[math]::Min($bmp.PixelWidth,480)
+    $enc.BitmapTransform.ScaledWidth=$w
+    $enc.BitmapTransform.ScaledHeight=[int]($bmp.PixelHeight*$w/$bmp.PixelWidth)
+    Done ($enc.FlushAsync())
+    $ms.Seek(0)
+    $stream=[System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($ms)
+    $hdr=[Text.Encoding]::ASCII.GetBytes(('FRAME '+$ms.Size+' '+$at+' '+$tick+[char]10))
+    $out.Write($hdr,0,$hdr.Length)
+    $stream.CopyTo($out)
+    $out.Flush()
+   }elseif($at -ge 0){[Console]::WriteLine("$at $tick")}
+  }finally{
+   if($stream){$stream.Dispose()}
+   if($ms){$ms.Dispose()}
+   if($bmp){$bmp.Dispose()}
+   $frame.Dispose()
+  }
   Start-Sleep -Milliseconds 5
  }
 }finally{if($reader){$reader.Dispose()};$cap.Dispose()}

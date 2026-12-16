@@ -1,17 +1,19 @@
 """Offline regressions only. All transport and hardware responses are synthetic."""
 
+import io
 import json
 import tempfile
+import threading
 import unittest
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-
 from acquire import Flex, can_rows, record
 from report import align, audit
-from timing import pair
+from timing import VIEWS, camera_session, pair, read_tags
 
 
 def response(data=None, status=200):
@@ -98,6 +100,59 @@ class TestCapture(unittest.TestCase):
                 list(self.flex.readings())
         self.http.request.assert_not_called()
 
+    def test_invalid_options_rejected_before_connecting(self):
+        for options in ({"save_frames": True}, {"seconds": 61}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                record(self.flex, None, None, **options)
+        self.http.get.assert_not_called()
+        self.http.request.assert_not_called()
+
+    def test_sixty_seconds_keeps_rate_bound_and_idle_guard(self):
+        rows = [[i, i + 1, 1] for i in range(1, 3602, 2)]
+        for seconds in (12, 60):
+            ws = MagicMock()
+            limit = 30 * seconds
+            ws.recv.side_effect = [
+                packet(
+                    "stream",
+                    name="stdout",
+                    text="PRESSURE_ONLY " + json.dumps(rows[: limit + 1]) + "\n",
+                )
+            ]
+            stream = self.flex.receive(ws, "test", seconds)
+            self.assertEqual(len([next(stream) for _ in range(limit)]), limit)
+            with self.assertRaisesRegex(ValueError, "Invalid pressure"):
+                next(stream)
+        with (
+            patch.dict(self.state, {"/runs": response({"meta": {"current": "busy"}})}),
+            self.assertRaisesRegex(RuntimeError, "not idle"),
+        ):
+            list(self.flex.readings(60))
+        self.http.request.assert_not_called()
+
+    def test_long_capture_requests_corresponding_log_window(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(
+                self.flex,
+                "readings",
+                return_value=(row for row in [(10, 20, 0), (30, 40, 1)]),
+            ) as readings,
+            patch.object(
+                self.flex,
+                "get",
+                side_effect=lambda path, **kw: self.state.get(
+                    path, response(status=503)
+                ),
+            ) as get,
+            patch("acquire.render"),
+        ):
+            record(self.flex, Path(tmp) / "new", None, seconds=60)
+        readings.assert_called_once_with(60)
+        get.assert_called_with(
+            "/logs/can_bus.log?records=12500&format=text", stream=True
+        )
+
     def test_busy_kernel_untouched(self):
         self.http.request.return_value = response({"kernels": 1})
         with self.assertRaisesRegex(RuntimeError, "busy"):
@@ -176,6 +231,121 @@ class TestCapture(unittest.TestCase):
 
 
 class TestTiming(unittest.TestCase):
+    def test_time_only_reader_preserves_existing_format(self):
+        proc = MagicMock(stdout=io.BytesIO(b"10 11\r\n10 12\r\n40 45\r\n"))
+        rows = []
+        read_tags(proc, rows, threading.Event())
+        self.assertEqual(rows, [[10, 11, 1], [40, 45, 2]])
+
+    def test_camera_names_are_unique_under_windows_case_folding(self):
+        profile = MagicMock()
+        profile.read_text.return_value = json.dumps(
+            {
+                "device_names": {"top": "Test", "side": "TEST", "front": "Front"},
+                "offset_ms": dict.fromkeys(VIEWS, 0),
+            }
+        )
+        with patch("timing.os") as platform, patch("timing.readers") as readers:
+            platform.name = "nt"
+            with self.assertRaises(ValueError), camera_session("", profile, Path(".")):
+                self.fail("Invalid profile started")
+            readers.assert_not_called()
+
+    def test_early_camera_exit_stops_before_sensor_and_cleans_up(self):
+        profile = MagicMock()
+        profile.read_text.return_value = json.dumps(
+            {
+                "device_names": {k: k for k in VIEWS},
+                "offset_ms": dict.fromkeys(VIEWS, 0),
+            }
+        )
+        flex = MagicMock()
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("timing.os") as platform,
+            patch("timing.probe"),
+            patch("timing.subprocess.Popen") as launch,
+        ):
+            platform.name = "nt"
+            platform.environ = {}
+            launch.return_value.__enter__.return_value.stdout = io.BytesIO()
+            dest = Path(tmp) / "session"
+            with self.assertRaisesRegex(RuntimeError, "Camera stopped early"):
+                record(flex, dest, profile, save_frames=True, seconds=60)
+            flex.readings.assert_not_called()
+            self.assertFalse(list(dest.iterdir()))
+            self.assertTrue(
+                launch.call_args.args[0][-1].endswith(" -SaveFrames -LongCapture")
+            )
+
+    def test_paired_jpegs_keep_source_indices_and_gaps(self):
+        # Synthetic packet bytes test framing and identity, not JPEG decoding.
+        def frame(ts):
+            raw = b"\xff\xd8\n" + str(ts).encode() + b"\xff\xd9"
+            return f"FRAME {len(raw)} {ts} {ts + 5}\n".encode() + raw
+
+        @contextmanager
+        def fake_readers(api, devices, root, seconds):
+            tags = {view: [] for view in VIEWS}
+            times = {
+                "top": [100, 200, 300],
+                "side": [20, 98, 98, 200, 300],
+                "front": [96, 304],
+            }
+            for view in VIEWS:
+                (root / view).mkdir()
+                data = b"".join(map(frame, times[view]))
+                proc = MagicMock(stdout=io.BytesIO(data))
+                read_tags(proc, tags[view], threading.Event(), root / view)
+            yield None, tags, []
+
+        cfg = {
+            "device_names": {k: k for k in VIEWS},
+            "offset_ms": dict.fromkeys(VIEWS, 0),
+        }
+        profile = MagicMock()
+        profile.read_text.return_value = json.dumps(cfg)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("timing.os") as platform,
+            patch("timing.readers", fake_readers),
+        ):
+            platform.name = "nt"
+            dest = Path(tmp)
+            with camera_session("", profile, dest, save_frames=True):
+                pass
+            groups = json.loads((dest / "paired.json").read_text())["triples"]
+            self.assertEqual([g["top"][0] for g in groups], [100, 300])
+            self.assertEqual(groups[1]["side"], [300, 305, 4])
+            self.assertEqual(len(list((dest / "frames").iterdir())), 6)
+            for i, group in enumerate(groups):
+                for k in VIEWS:
+                    image = dest / "frames" / f"{i:05d}-{k}.jpg"
+                    self.assertEqual(
+                        image.read_bytes(), frame(group[k][0]).split(b"\n", 1)[1]
+                    )
+            self.assertFalse(list(dest.glob(".camera-*")))
+            with (
+                self.assertRaisesRegex(RuntimeError, "interrupted"),
+                camera_session("", profile, dest, save_frames=True),
+            ):
+                raise RuntimeError("interrupted")
+            self.assertFalse(list(dest.glob(".camera-*")))
+
+    def test_bad_packet_never_commits_a_tag_or_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for data in (
+                b"FRAME 15 10 12\n\xff\xd8",
+                b"FRAME 6 10 12\nabcdef",
+                b"FRAME 5000000 10 12\n",
+            ):
+                rows = []
+                proc = MagicMock(stdout=io.BytesIO(data))
+                with self.assertRaises(ValueError):
+                    read_tags(proc, rows, threading.Event(), Path(tmp))
+                self.assertEqual(rows, [])
+                self.assertFalse(list(Path(tmp).iterdir()))
+
     def test_pair_without_reuse_or_large_skew(self):
         tags = {
             "top": [[10], [12], [80], [200]],

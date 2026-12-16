@@ -10,15 +10,17 @@ from opentrons_hardware.sensors.sensor_driver import SensorDriver
 from opentrons_hardware.sensors.sensor_types import PressureSensor
 
 
-async def observe_still():
+async def observe_still(seconds=12):
+    if seconds not in (12, 60):
+        raise ValueError("Expected 12 or 60 seconds")
     sensor = PressureSensor.build(sensor_id=SensorId.S0, node_id=NodeId.pipette_left)
     reader = SensorDriver()
     readings = []
     async with build.can_messenger(DriverSettings()) as stream:
         start = time.monotonic()
-        for i in range(360):
+        for i in range(30 * seconds):
             tick = time.monotonic()
-            if tick - start >= 12:
+            if tick - start >= seconds:
                 break
             before = time.time_ns()
             sample = await reader.read(
