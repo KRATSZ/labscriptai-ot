@@ -75,6 +75,8 @@ def from_config(config):
             anchors,
             catalog=load_catalog(export),
             proposals=proposals,
+            screen_board=options.get("screen_board", False),
+            cache_proposals=options.get("cache_proposals", False),
             excluded_views=options.get("excluded_views", ()),
             fixtures=options.get("fixtures", ()),
             valid_background={

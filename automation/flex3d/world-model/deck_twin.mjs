@@ -203,9 +203,29 @@ if(twin){
     }
     const obj=active.get(key)
     const [x,y,z]=g.center
-    obj.position.set(...metric([x,y,Math.max(z,-spec.origin[2])]))
-    obj.rotation.z=THREE.MathUtils.degToRad(((g.yaw+90)%180)-90)
-    obj.updateMatrixWorld(true)
+    const p=metric([x,y,Math.max(z,-spec.origin[2])])
+    const yaw=THREE.MathUtils.degToRad(((g.yaw+90)%180)-90)
+    // Rigid fits fluctuate by a pixel or one 3 mm depth layer on a stationary
+    // object. Compare against the *drawn* pose so slow motion accumulates.
+    // Only the live CAD pass is stabilized. Points and measurements stay raw.
+    const xy=Math.hypot(obj.position.x-p[0],obj.position.y-p[1])
+    const dz=Math.abs(obj.position.z-p[2])
+    const angle=Math.abs(obj.rotation.z-yaw)
+    const immediate=!live||overrideCamera||!obj.userData.placed||
+      xy>.005||dz>.004||angle>THREE.MathUtils.degToRad(2)
+    // Nearby grid fits may alternate between two peaks. Require a persistent
+    // change for a small adjustment. Large moves and disappearance are immediate.
+    if(!immediate&&xy<=.0011&&dz<=.00301&&angle<=THREE.MathUtils.degToRad(1.1)){
+      delete obj.userData.pending
+    }else if(!immediate&&obj.userData.pending==null){
+      obj.userData.pending=current.time_ms
+    }else if(immediate||current.time_ms-obj.userData.pending>=120){
+      obj.position.set(...p)
+      obj.rotation.z=yaw
+      obj.updateMatrixWorld(true)
+      obj.userData.placed=true
+      delete obj.userData.pending
+    }
     visible.add(key)
   }
   const points=(obj,p)=>{
@@ -337,7 +357,7 @@ if(twin){
     if(bin){
       const unchanged=slot=>!f?.changes?.[slot]||f?.changes?.[slot]==='restored'
       flat.visible=!!f&&unchanged('D1')
-      if(bin.visible!==unchanged('A3')){bin.visible=unchanged('A3');previousView=''}
+      if(f&&bin.visible!==unchanged('A3')){bin.visible=unchanged('A3');previousView=''}
     }
     for(const g of grids){
       const preview=chosen.get(String(g.id))
@@ -408,6 +428,8 @@ if(twin){
     if(f?.views?.length===2)$('warn').textContent='双路定位 · '+(f.views.includes('side')?'近景':'右侧')+'未参与 · 不判移除'
     const updates=[
       ...surfaces.map(g=>g.slot+' #'+g.id+' · '+g.supported+' 个实测点'),
+      ...(f?.tracking||[]).filter(g=>g.state==='missing').map(g=>'#'+g.id+' 暂不可见 · 上次在 '+g.last_slot),
+      ...(f?.tracking||[]).filter(g=>g.state==='recovered').map(g=>'#'+g.id+' 恢复定位'),
       ...(f?.outlines||[]).map(g=>g.slot+' #'+g.id+' · 仅顶视可见'),
       ...(f?.regions||[]).map(g=>g.slot+' · 两路画面变化，深度未知'),
       ...[...grids,...surfaces].filter(g=>g.possible_return).map(g=>'可能是 #'+g.id+' 再次出现')
@@ -422,7 +444,7 @@ if(twin){
     }
     clearTimeout(pendingClear)
     const stamp=live&&bin&&!pose&&labels.size===grids.length&&!$('depth').checked&&!$('rings').checked
-      ? JSON.stringify([bin.visible,flat.visible,[...chosen],grids.map(g=>[chosen.get(String(g.id))||g.model,g.center,g.yaw])])
+      ? JSON.stringify([bin.visible,flat.visible,[...chosen],cadPose])
       : null
     // Re-draw moving observations immediately. Ignore sub-grid jitter on
     // stationary patches for a short interval. Orbit always uses fresh points.

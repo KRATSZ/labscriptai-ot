@@ -7,13 +7,14 @@ import cv2 as cv
 import numpy as np
 from deck_alignment import Anchor
 from deck_arrays import Arrays
-from deck_calibration import VIEWS, Camera, corners
+from deck_calibration import VIEWS, Camera, board_hint, corners
 from deck_catalog import annotate
 from deck_depth import Sweep, available_views, rectmap
 from deck_evidence import Evidence, changed_surfaces
 from deck_fiducial import board_pose
 from deck_identity import describe, overlay_boxes, visible_outlines
 from deck_instances import static_instances
+from deck_proposals import ProposalCache
 from deck_rim import RimVerifier
 from deck_visibility import Visibility
 
@@ -106,6 +107,39 @@ def unambiguous(fits):
     ]
 
 
+def tracking_states(active, shown, outlines, t):
+    """Describe continuity separately from geometry. Missing is not removal."""
+    states = []
+    visible = {g["id"] for g in shown + outlines}
+    for g in shown:
+        if g.get("model"):
+            continue
+        state = "observed"
+        if g.get("possible_return"):
+            state = "possible_return"
+        elif g.get("reacquired"):
+            state = "recovered"
+        elif g.get("provisional"):
+            state = "candidate"
+        states.append({"id": g["id"], "state": state, "slot": g["slot"]})
+    for g in outlines:
+        states.append({"id": g["id"], "state": "outline", "slot": g["slot"]})
+    for key, track in active.items():
+        if key in visible or track.get("retired") or track.get("model"):
+            continue
+        if track["seen"] < 3 or not 0 < t - track["time"] <= 4000:
+            continue
+        states.append(
+            {
+                "id": key,
+                "state": "missing",
+                "last_slot": track["slot"],
+                "last_depth_age_ms": t - track["time"],
+            }
+        )
+    return states
+
+
 class Twin:
     def __init__(
         self,
@@ -119,10 +153,13 @@ class Twin:
         excluded_views=(),
         fixtures=(),
         valid_background=None,
+        screen_board=False,
+        cache_proposals=False,
     ):
         self.cams = {k: Camera(**profile["cameras"][k]) for k in VIEWS}
         self.catalog = catalog or {}
         self.proposals = proposals
+        self.cache = ProposalCache(proposals) if proposals and cache_proposals else None
         self.excluded_views = frozenset(excluded_views)
         if self.excluded_views not in (set(), {"side"}, {"front"}):
             raise ValueError("Only one supporting view may be excluded")
@@ -135,6 +172,8 @@ class Twin:
         }
         self.rims = [RimVerifier(self.cams, size) for size in sorted(sizes)]
         self.extent = profile["board_mm"]
+        self.screen_board = screen_board
+        self.board_seen = False
         self.slots = {k: v["center_mm"] for k, v in scene["deck"]["slot_centers"].items()}
         self.anchors = {k: Anchor(v) for k, v in anchors.items()} if anchors else {}
         self.transforms = {}
@@ -210,10 +249,12 @@ class Twin:
                 raise
             return None
 
-    def inspect_top(self, buffer, transform):
+    def inspect_top(self, buffer, transform, stamp=None):
         top = cv.imdecode(np.frombuffer(buffer, np.uint8), cv.IMREAD_COLOR)
         if transform is not None:
             top = cv.warpAffine(top, transform, top.shape[:2][::-1])
+        if self.cache and stamp is not None:
+            return top, self.cache(top, stamp)
         return top, self.proposals(top) if self.proposals else []
 
     def detect(self, k, raw, M):
@@ -237,12 +278,23 @@ class Twin:
         used = available_views(frames)
         images = {k: v[1] for k, v in frames.items()}
         self.transforms = {k: v[2] for k, v in frames.items()}
+        if self.last is None and self.cache:
+            self.cache.key = None
         color = (
-            self.pool.submit(self.inspect_top, buffers["top"], self.transforms["top"])
+            self.pool.submit(self.inspect_top, buffers["top"], self.transforms["top"], times["top"])
             if self.catalog or self.proposals or self.references
             else None
         )
-        tasks = {k: self.pool.submit(self.detect, k, v[0], v[2]) for k, v in frames.items()}
+        # A single tag in ANY view triggers the original full-resolution search
+        # in ALL aligned views. Once found, keep that search through partial cover.
+        search = not self.screen_board or (self.last is not None and self.board_seen)
+        if not search:
+            search = any(self.pool.map(board_hint, [v[0] for v in frames.values()]))
+        tasks = (
+            {k: self.pool.submit(self.detect, k, v[0], v[2]) for k, v in frames.items()}
+            if search
+            else {}
+        )
         if self.last and times["top"] - self.last["top"] > 500:
             self.arrays.last = []
         fits = [
@@ -252,6 +304,7 @@ class Twin:
         cloud = self.sweep.cloud(images)
         hits = {k: f.result() for k, f in tasks.items()}
         board = board_pose(hits, self.cams, self.extent)
+        self.board_seen = board is not None
         if board:
             board["slot"] = self.slot(board["center"])
             local = (cloud - board["center"]) @ np.asarray(board["rotation"]).T
@@ -301,6 +354,7 @@ class Twin:
         return {
             "views": list(used),
             "outlines": outlines,
+            "tracking": tracking_states(self.evidence.active, shown, outlines, t),
             "boxes": boxes,
             "regions": reviews,
             "lost": lost,

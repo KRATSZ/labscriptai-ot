@@ -41,13 +41,17 @@ class TwinTests(unittest.TestCase):
             xyz = np.array([230, 220, 16])
             optical = comparison.geometry[k]
             v = (xyz - optical["eye"]) @ np.array(optical["R"]).T
-            u, w = np.rint(v[:2] / v[2] * optical["f"] + [optical["px"], optical["py"]]).astype(int)
+            u, w = np.rint(
+                v[:2] / v[2] * optical["f"] + [optical["px"], optical["py"]]
+            ).astype(int)
             actual = comparison.maps[k][0][w, u]
             np.testing.assert_allclose(actual, c.project(xyz)[0], atol=2)
 
     def test_alignment(self):
         rng = np.random.default_rng(23)
-        a = cv.GaussianBlur(rng.integers(0, 255, (360, 480), dtype="uint8"), (5, 5), 0.8)
+        a = cv.GaussianBlur(
+            rng.integers(0, 255, (360, 480), dtype="uint8"), (5, 5), 0.8
+        )
         ref = Anchor(a)
         M = ref.estimate(np.roll(a, (2, -4), (0, 1)))
         np.testing.assert_allclose(M[:, 2], [4, -2], atol=0.2)
@@ -56,7 +60,9 @@ class TwinTests(unittest.TestCase):
 
     def test_reviewed_offset_is_not_added_to_pose(self):
         rng = np.random.default_rng(32)
-        a = cv.GaussianBlur(rng.integers(0, 255, (360, 480), dtype="uint8"), (5, 5), 0.8)
+        a = cv.GaussianBlur(
+            rng.integers(0, 255, (360, 480), dtype="uint8"), (5, 5), 0.8
+        )
         ref = Anchor(a)
         shifted = np.roll(a, (2, -4), (0, 1))
         ref.reference_shift = np.array([-10, 0])
@@ -72,12 +78,16 @@ class TwinTests(unittest.TestCase):
         blank = {k: np.full(c.size[::-1], 120, np.uint8) for k, c in cams.items()}
         self.assertFalse(len(sweep.cloud(blank)))
         rng = np.random.default_rng(23)
-        xyz = np.array([[138, 110, 36], [320, 110, 36], [320, 292, 36], [138, 292, 36]], float)
+        xyz = np.array(
+            [[138, 110, 36], [320, 110, 36], [320, 292, 36], [138, 292, 36]], float
+        )
         origin = np.float32([[0, 0], [179, 0], [179, 179], [0, 179]])
         texture = cv.resize(rng.integers(0, 256, (32, 32), dtype=np.uint8), (180, 180))
         views = {
             k: cv.warpPerspective(
-                texture, cv.getPerspectiveTransform(origin, c.project(xyz).astype("f")), c.size
+                texture,
+                cv.getPerspectiveTransform(origin, c.project(xyz).astype("f")),
+                c.size,
             )
             for k, c in cams.items()
         }
@@ -88,7 +98,10 @@ class TwinTests(unittest.TestCase):
     def test_gap_and_format(self):
         cams = rig()
         model = Twin(
-            {"cameras": {k: c.as_dict() for k, c in cams.items()}, "board_mm": [116.5, 93.2]},
+            {
+                "cameras": {k: c.as_dict() for k, c in cams.items()},
+                "board_mm": [116.5, 93.2],
+            },
             scene(),
         )
         self.addCleanup(model.close)
@@ -136,3 +149,53 @@ class TwinTests(unittest.TestCase):
         self.assertEqual(e.update(400, [], {}), ([], ["B2"]))
         self.assertEqual(detect(500, 190)[0], [])
         self.assertNotEqual(detect(1200, 196)[0][0]["id"], first)
+
+    def test_tracking_states_do_not_publish_stale_geometry(self):
+        from deck_twin import tracking_states
+
+        track = {"slot": "C2", "time": 50, "seen": 3, "center": [100, 220, 30]}
+        active = {5: track}
+        (lost,) = tracking_states(active, [], [], 150)
+        self.assertEqual(
+            lost,
+            {"id": 5, "state": "missing", "last_slot": "C2", "last_depth_age_ms": 100},
+        )
+        obj = {"id": 5, "slot": "B3"}
+        (outline,) = tracking_states(active, [], [obj], 200)
+        self.assertEqual(outline, dict(obj, state="outline"))
+        (seen,) = tracking_states(active, [dict(obj, reacquired=True)], [], 220)
+        self.assertEqual(seen["state"], "recovered")
+        (seen,) = tracking_states(
+            active, [dict(obj, reacquired=True, possible_return=True)], [], 220
+        )
+        self.assertEqual(seen["state"], "possible_return")
+        self.assertFalse(tracking_states(active, [], [], 4200))
+        track["retired"] = True
+        self.assertFalse(tracking_states(active, [], [], 300))
+
+    def test_proposal_refreshes_with_motion_drift_timeout_and_restart(self):
+        from unittest.mock import Mock
+
+        from deck_proposals import ProposalCache
+
+        detector = Mock(side_effect=lambda im: [int(im.max())])
+        cache = ProposalCache(detector)
+        im = np.zeros((320, 400, 3), np.uint8)
+        self.assertEqual(cache(im, 5), [0])
+        self.assertEqual(cache(im + 16, 85), [0])
+        self.assertEqual(cache(im + 27, 165), [27])
+        im[:] = 27
+        im[120:136, 120:136, 2] = 126
+        self.assertEqual(cache(im, 245), [126])
+        self.assertEqual(cache(im, 345), [126])
+        self.assertEqual(detector.call_count, 3)
+        cache(im, 595)
+        cache(im, 0)
+        self.assertEqual(detector.call_count, 5)
+
+    def test_board_hint_is_only_a_prefilter(self):
+        from deck_calibration import BOARD, board_hint
+
+        image = BOARD.generateImage((600, 480), marginSize=20)
+        self.assertTrue(board_hint(image))
+        self.assertFalse(board_hint(np.zeros_like(image)))

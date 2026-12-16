@@ -113,6 +113,7 @@ def changed_surfaces(points, views, arrays, board, top=None, masks=()):
 # Distances are in deck millimetres, capture times in milliseconds.
 _CONTINUOUS_MS = 500
 _MEMORY_MS = 4000
+_OUTLINE_MS = 45000
 
 
 def _hue(item):
@@ -121,15 +122,19 @@ def _hue(item):
 
 
 def _supported(item):
-    if item["cols"]:
-        return True
+    # A 2D outline cannot refresh a 3D track, even when it has an ID.
+    xyz = item.get("center")
+    if xyz is None or len(xyz) != 3 or any(v is None or not math.isfinite(v) for v in xyz):
+        return False
+    if "cols" not in item or item.get("supported", 1) <= 0:
+        return False
     # Older changed_surfaces records only kept the number of points already
     # checked in two views. Never promote a single-view silhouette into 3D.
     views = item.get("views")
     if views is None:
-        return item.get("supported", 0) >= 32
+        return bool(item["cols"]) or item.get("supported", 0) >= 32
     count = len(set(views)) if isinstance(views, (list, tuple, set)) else views
-    return count >= 2 and item.get("supported", 1) > 0
+    return count >= 2
 
 
 def _histogram_distance(a, b):
@@ -171,20 +176,31 @@ def _on_grid(grid, patch):
 
 def _outline(item):
     # High chroma over much of a compact mask is useful across lighting changes.
-    # Neutral, clipped and poorly supported fragments stay on short memory only.
-    hist = item.get("signature", [])
-    if len(hist) != 16 or sum(hist[:12]) < 0.55 or item.get("fill", 0) < 0.76:
+    # A neutral silhouette needs a repeatable, high-contrast interior instead.
+    hist = item.get("signature") or []
+    box = item.get("bbox") or []
+    if len(box) != 4 or len(hist) != 16 or item.get("fill", 0) < 0.76:
         return None
-    x, y, u, v = item["bbox"]
-    return sorted([u - x, v - y]), item["center"][2], hist
+    if not item["cols"] and item.get("supported", 0) < 16:
+        return None
+    x, y, u, v = box
+    texture = item.get("texture") if sum(hist[:12]) < 0.55 else None
+    if u <= x or v <= y or (sum(hist[:12]) < 0.55 and len(texture or []) != 64):
+        return None
+    return sorted([u - x, v - y]), item["center"][2], hist, texture
 
 
-def _visual_match(track, item, t):
-    current = _outline(item)
-    if current is None or track.get("consistent", 0) < 3:
-        return False
-    shape, z, hist = track["outline"]
-    dims, height, signature = current
+def _similar_outlines(previous, current):
+    shape, z, hist, pattern = previous
+    dims, height, signature, texture = current
+    if pattern is not None or texture is not None:
+        if pattern is None or texture is None:
+            return False
+        a = np.asarray(pattern, float).reshape(8, 8)
+        b = np.asarray(texture, float).reshape(8, 8)
+        norm = np.linalg.norm(a) * np.linalg.norm(b)
+        if not norm or max((a * np.rot90(b, i)).sum() for i in range(4)) < 0.87 * norm:
+            return False
     if abs(z - height) > 8 or any(abs(a - b) > max(a, b) * 0.22 for a, b in zip(shape, dims)):
         return False
 
@@ -196,7 +212,33 @@ def _visual_match(track, item, t):
         ] + values[12:]
 
     diff = _histogram_distance(smooth(hist), smooth(signature))
-    return diff is not None and diff < 0.19 and t - track["outline_time"] <= 45000
+    return diff is not None and diff < 0.19
+
+
+def _visual_match(track, item, t):
+    current = _outline(item)
+    return (
+        current is not None
+        and track.get("consistent", 0) >= 3
+        and t - track["outline_time"] <= _OUTLINE_MS
+        and _similar_outlines(track["outline"], current)
+    )
+
+
+def _remember_outline(track, item, t):
+    current = _outline(item)
+    if current is None:
+        return
+    if "outline" in track and not _similar_outlines(track["outline"], current):
+        # A partial silhouette cannot replace or prolong a stable template.
+        # A newly uncovered larger outline must earn its own repeated support.
+        if track["consistent"] >= 3 and math.prod(current[0]) < math.prod(track["outline"][0]):
+            return
+        track["consistent"] = 0
+    track["consistent"] = track.get("consistent", 0) + 1
+    if track["consistent"] == 1 or item["fill"] >= track["best_fill"]:
+        track.update(outline=current, best_fill=item["fill"])
+    track["outline_time"] = t
 
 
 def _distance(track, item, t):
@@ -205,6 +247,32 @@ def _distance(track, item, t):
         return math.inf
     model = item.get("model")
     if model and track["model"] and model != track["model"]:
+        return math.inf
+    dt = t - track["time"]
+    xyz, previous = item["center"], track["center"]
+    displacement = math.dist(xyz, previous)
+    dz = abs(xyz[2] - previous[2])
+    if dz > 18 and (not track["cols"] or not item["cols"]):
+        # Foreground hands can have a similar hue to the underlying object.
+        # Reject a layer jump even when stereo has no matching top mask.
+        return math.inf
+    if track.get("consistent", 0) >= 3 and abs(track["outline"][1] - xyz[2]) > 15:
+        return math.inf
+    after_gap = dt > _CONTINUOUS_MS or track.get("missed")
+    if after_gap and _visual_match(track, item, t):
+        # Compare to the stable template before the last, partly covered mask.
+        # Last position must not break ties between two matching returns.
+        return 12.0
+    # A different printed pattern must not inherit the same ID through a
+    # similar grey histogram once the original was out of sight.
+    if (
+        after_gap
+        and track.get("consistent", 0) >= 3
+        and track["outline"][3] is not None
+        and item.get("texture")
+    ):
+        return math.inf
+    if dt > _MEMORY_MS or track.get("retired"):
         return math.inf
     hue = _hue(item)
     both = hue is not None and track["hue"] is not None
@@ -217,27 +285,7 @@ def _distance(track, item, t):
         return math.inf
     overlap = _overlap(track.get("bbox"), item.get("bbox"))
     appearance_cost = 0.5 * hue_error + 45 * (hist or 0)
-    dt = t - track["time"]
-    xyz, previous = item["center"], track["center"]
-    displacement = math.dist(xyz, previous)
-    dz = abs(xyz[2] - previous[2])
-    if (
-        dz > 18
-        and (not track["cols"] or not item["cols"])
-        and (track.get("bbox") or item.get("bbox"))
-    ):
-        # A high foreground layer crossing a lower surface cannot inherit it
-        # on proximity alone. Both positions remain independent observations.
-        return math.inf
     if track.get("model") and item["cols"] and not model and dz > 9 and not item.get("bbox"):
-        return math.inf
-    if track.get("consistent", 0) >= 3 and abs(track["outline"][1] - xyz[2]) > 15:
-        return math.inf
-    # Use the same score for competing returns. Location after disappearance
-    # cannot break a tie between two genuinely indistinguishable instances.
-    if dt > _CONTINUOUS_MS and _visual_match(track, item, t):
-        return 12.0
-    if dt > _MEMORY_MS or track.get("retired"):
         return math.inf
     if dt > _CONTINUOUS_MS and dz > 15 and (item.get("bbox") or track.get("bbox")):
         return math.inf
@@ -266,10 +314,15 @@ def _distance(track, item, t):
         # compatible signature and an unambiguous assignment. A changed surface
         # is a patch of visible points, so its height alone is not a signature.
         same_grid = item["cols"] and dz <= 5
+        # In the absence of full histograms, compare the fraction of chromatic
+        # points too. Similar hues alone can link a hand to an unrelated object.
+        same_color = (
+            both
+            and hue_error < 20
+            and abs(track["coverage"] - item["appearance"]["coverage"]) < 0.15
+        )
         same_appearance = (
-            (model and model == track["model"])
-            or (both and hue_error < 20)
-            or (hist is not None and hist < 0.15)
+            (model and model == track["model"]) or same_color or (hist is not None and hist < 0.15)
         )
         if displacement > 30 and not (same_grid or same_appearance):
             return math.inf
@@ -292,6 +345,25 @@ def _associate(items, tracks, t):
         for j, item in enumerate(items)
         for i, track in tracks.items()
         if math.isfinite(cost := _distance(track, item, t))
+    }
+    # A dormant look-alike must not take a continuously observed trajectory
+    # merely because the object's motion costs more than an appearance match.
+    continuous = {
+        j
+        for j, i in costs
+        if not tracks[i].get("missed")
+        and t - tracks[i]["time"] <= _CONTINUOUS_MS
+        and _visual_match(tracks[i], items[j], t)
+        and (_overlap(tracks[i].get("bbox"), items[j].get("bbox")) or 0) >= 0.25
+    }
+    costs = {
+        (j, i): cost
+        for (j, i), cost in costs.items()
+        if not (
+            j in continuous
+            and (tracks[i].get("missed") or t - tracks[i]["time"] > _CONTINUOUS_MS)
+            and _visual_match(tracks[i], items[j], t)
+        )
     }
     linked = {}
     while costs:
@@ -336,7 +408,7 @@ class Evidence:
             # indicate that the object was physically removed.
             stable = r["seen"] >= 2 and "pending" not in r
             if t - r["time"] > (_MEMORY_MS if stable else _CONTINUOUS_MS):
-                if r.get("consistent", 0) >= 3 and t - r["outline_time"] <= 45000:
+                if r.get("consistent", 0) >= 3 and t - r["outline_time"] <= _OUTLINE_MS:
                     r["retired"] = True
                 else:
                     del self.active[i]
@@ -386,29 +458,22 @@ class Evidence:
             r.update(time=t, center=g["center"], slot=g["slot"], seen=r["seen"] + 1, missed=False)
             r.update(cols=g["cols"], yaw=g.get("yaw", 0), bbox=g.get("bbox"))
             r["supported"] = g.get("supported", 12 if g["cols"] else 0)
-            outline = _outline(g)
-            if outline:
-                if "outline" in r and abs(outline[1] - r["outline"][1]) > 8:
-                    r["consistent"] = 0
-                r["consistent"] = r.get("consistent", 0) + 1
-                if "outline" not in r or g["fill"] >= r["best_fill"] or r["consistent"] < 3:
-                    r.update(outline=outline, best_fill=g["fill"])
-                r["outline_time"] = t
+            _remember_outline(r, g, t)
             if g.get("signature"):
                 r["signature"] = g["signature"]
             if g["cols"]:
                 # Keep geometry as a veto across a patch-only interval. Never
                 # publish the old model or its centre for an anonymous patch.
-                r["grid_cols"]=g["cols"]
+                r["grid_cols"] = g["cols"]
                 if g.get("model") or not r["model"]:
                     # Do not overwrite the geometry used for bridging on a
                     # partial grid that has lost its previous mesh match.
-                    r["grid_z"]=g["center"][2]
+                    r["grid_z"] = g["center"][2]
             if g.get("model"):
                 r["model"] = g["model"]
             hue = _hue(g)
             if hue is not None:
-                r["hue"] = hue
+                r.update(hue=hue, coverage=g["appearance"]["coverage"])
             g["id"] = i
             if not g["cols"]:
                 # Already verified across cameras. Expose the first observation

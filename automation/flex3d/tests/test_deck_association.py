@@ -24,6 +24,15 @@ def array(x, name=None):
     return {"cols": 12, "center": [x, 90, 55], "model": name, "slot": "any"}
 
 
+def outlined(x, width=100, mass=0.8):
+    return dict(
+        surface(x),
+        bbox=[x - width / 2, 50, x + width / 2, 150],
+        signature=[mass, 1 - mass] + [0] * 14,
+        fill=0.9,
+    )
+
+
 @unittest.skipUnless(AVAILABLE, "Requires the vision environment")
 class AssociationTests(unittest.TestCase):
     def setUp(self):
@@ -184,3 +193,80 @@ class AssociationTests(unittest.TestCase):
         (c,) = self.observe(50, surface(85))
         self.assertEqual(a["id"], b["id"])
         self.assertNotEqual(c["id"], b["id"])
+
+    def test_no_depth_never_refreshes_a_track(self):
+        (a,) = self.observe(0, outlined(100))
+        self.observe(100, outlined(100))
+        invalid = [
+            {"id": a["id"], "bbox": [50, 50, 150, 150]},
+            dict(outlined(100), center=[100, 100]),
+            dict(outlined(100), center=[100, 100, float("nan")]),
+            dict(array(100), views=["top"]),
+            dict(array(100), supported=0),
+        ]
+        self.assertEqual(self.e.update(400, invalid, {"cross": "uncertain"}), ([], ["cross"]))
+        self.assertEqual(self.e.active[a["id"]]["time"], 100)
+        self.assertEqual(self.e.update(600, [], {"cross": "cleared"}), ([], []))
+        self.assertNotIn(a["id"], self.e.active)
+
+    def test_same_hue_foreground_without_mask_does_not_inherit_lower_track(self):
+        (a,) = self.observe(0, surface(100, hue=38))
+        self.observe(100, surface(100, hue=38))
+        high = dict(surface(110, hue=39), center=[110, 100, 91])
+        (front,), lost = self.e.update(260, [high], {"cross": "uncertain"})
+        self.assertNotEqual(front["id"], a["id"])
+        self.assertEqual(lost, ["cross"])
+        (back,) = self.observe(900, surface(140, hue=37))
+        self.assertEqual(back["id"], a["id"])
+        self.assertTrue(back["reacquired"])
+
+    def test_hue_alone_cannot_link_dissimilar_surfaces_after_occlusion(self):
+        for t in (0, 100):
+            (a,) = self.observe(t, surface(50, hue=145))
+        self.observe(300)
+        other = dict(surface(175), appearance={"hue": 147, "coverage": 0.85})
+        (b,) = self.observe(900, other)
+        self.assertNotEqual(a["id"], b["id"])
+        self.assertTrue(b["provisional"])
+
+    def test_partial_masks_cannot_replace_a_repeatable_return_signature(self):
+        # Movement, occlusion, grid recovery, clearing and later reappearance.
+        # A cropped fragment changes the last histogram right before a gap.
+        for t in (0, 100, 200):
+            (a,) = self.observe(t, outlined(60))
+        self.observe(300, outlined(60, width=40, mass=0.4))
+        self.observe(400, outlined(60, width=40, mass=0.1))
+        self.assertEqual(self.e.update(700, [], {"cross": "uncertain"}), ([], ["cross"]))
+        (grid,) = self.observe(9500, dict(outlined(300), cols=12, supported=68))
+        self.assertEqual(grid["id"], a["id"])
+        self.assertTrue(grid["reacquired"] and grid["possible_return"])
+        self.assertEqual(self.e.update(10200, [], {"cross": "cleared"}), ([], []))
+        self.assertEqual(self.observe(17000), [])
+        (back,) = self.observe(32000, outlined(150))
+        self.assertEqual(back["id"], a["id"])
+        self.assertTrue(back["possible_return"] and back["provisional"])
+
+    def test_three_inconsistent_shapes_do_not_create_long_term_identity(self):
+        for t, width in ((0, 50), (100, 85), (200, 140)):
+            (a,) = self.observe(t, outlined(100, width))
+        (other,) = self.observe(9000, outlined(250, 140))
+        self.assertNotEqual(other["id"], a["id"])
+        self.assertNotIn("possible_return", other)
+
+    def test_continuous_motion_beats_a_dormant_lookalike(self):
+        for t in (0, 100, 200):
+            left, right = self.observe(t, outlined(70), outlined(250))
+        self.observe(400, outlined(275))
+        (still_moving,) = self.observe(800, outlined(320))
+        self.assertEqual(still_moving["id"], right["id"])
+        self.assertNotEqual(still_moving["id"], left["id"])
+        self.assertNotIn("possible_return", still_moving)
+
+    def test_two_occluded_identical_objects_never_resolve_by_proximity_alone(self):
+        for t in (0, 100, 200):
+            self.observe(t, outlined(70), outlined(250))
+        self.assertFalse(self.observe(300))
+        ambiguous = outlined(70)
+        self.assertFalse(self.observe(450, ambiguous))
+        self.assertTrue(ambiguous["uncertain"])
+        self.assertNotIn("id", ambiguous)

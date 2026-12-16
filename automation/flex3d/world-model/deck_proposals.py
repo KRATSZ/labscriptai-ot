@@ -8,6 +8,36 @@ import cv2 as cv
 import numpy as np
 
 
+class ProposalCache:
+    """Reuse only segmentation seeds on a visually unchanged registered image.
+
+    Compare to the keyframe, not the preceding frame, so slow changes accumulate.
+    Stereo, the reference differences, descriptors and timestamps are always new.
+    """
+
+    def __init__(self, detect):
+        self.detect = detect
+        self.key = None
+
+    def __call__(self, image, stamp):
+        sample = cv.resize(image, None, fx=0.25, fy=0.25, interpolation=cv.INTER_AREA)
+        if self.key is not None:
+            previous, reference, masks = self.key
+            if 0 < stamp - previous < 350 and sample.shape == reference.shape:
+                diff = cv.absdiff(sample, reference)
+                changed = (cv.inRange(diff, (0, 0, 0), (24, 24, 24)) == 0).astype(
+                    np.uint8
+                )
+                if (
+                    changed.sum() < 36
+                    and cv.boxFilter(changed, -1, (6, 6), normalize=False).max() < 8
+                ):
+                    return masks
+        masks = self.detect(image)
+        self.key = (stamp, sample, masks)
+        return masks
+
+
 class FastProposals:
     """Construct once before starting workers. No labels, prompts or network setup."""
 
@@ -40,7 +70,9 @@ class FastProposals:
             from ultralytics.utils import AUTOINSTALL
 
             if AUTOINSTALL:
-                raise RuntimeError("Set YOLO_AUTOINSTALL=False before importing Ultralytics")
+                raise RuntimeError(
+                    "Set YOLO_AUTOINSTALL=False before importing Ultralytics"
+                )
             self.model = FastSAM(str(path))
         finally:
             cv.setNumThreads(threads)
@@ -72,7 +104,9 @@ class FastProposals:
         for score, points in zip(result.boxes.conf.tolist(), result.masks.xy):
             if len(points) < 3 or not np.isfinite(points).all():
                 continue
-            polygon = cv.approxPolyDP(points.astype(np.float32), 1.5, True).reshape(-1, 2)
+            polygon = cv.approxPolyDP(points.astype(np.float32), 1.5, True).reshape(
+                -1, 2
+            )
             if len(polygon) >= 3 and cv.contourArea(polygon) > 0:
                 proposals.append({"score": float(score), "polygon": polygon})
         return proposals

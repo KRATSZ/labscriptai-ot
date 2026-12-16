@@ -37,6 +37,21 @@ def _match(uv, boxes):
     return best
 
 
+def _texture(image):
+    # A colourless item needs independent structure, not just a grey histogram.
+    # Exclude the rim to reduce sensitivity to the background around a cutout.
+    h, w = image.shape[:2]
+    crop = image[h // 8 : h - h // 8, w // 8 : w - w // 8]
+    grey = cv.cvtColor(cv.resize(crop, (8, 8), interpolation=cv.INTER_AREA), cv.COLOR_BGR2GRAY)
+    contrast = grey.astype(float) - grey.mean()
+    if contrast.std() < 18:
+        return None
+    # Reject simple shadows or a single edge. Require detail on both axes.
+    if min(np.abs(np.diff(contrast, axis=i)).mean() for i in (0, 1)) < 10:
+        return None
+    return np.rint(contrast / contrast.std() * 24).astype(int).ravel().tolist()
+
+
 def describe(items, camera, top, masks):
     """Attach compact visual evidence only when a matching mask exists."""
     if not masks or not items:
@@ -79,10 +94,57 @@ def describe(items, camera, top, masks):
         if len(sample) < 36:
             continue
         g["signature"] = _descriptor(sample)
+        if not g["cols"] and sum(g["signature"][:12]) < 0.55:
+            g["texture"] = _texture(top[y : y + h, x : x + w])
         g["bbox"] = [x, y, x + w, y + h]
         # A clean outline can be used for reacquisition across a gap. No
         # point is added to the cloud, including in the textureless interior.
         g["fill"] = round(cv.contourArea(poly) / (w * h), 3)
+
+
+def _patch(top, bbox):
+    x, y, u, v = bbox
+    return cv.resize(top[y:v, x:u], (24, 24), interpolation=cv.INTER_AREA)
+
+
+def _same_patch(a, b):
+    # Also bound *local* disagreement. Similar mean colour can hide an occluding hand.
+    error = cv.absdiff(a, b).mean(axis=2)
+    return error.mean() < 16 and (error > 35).mean() < 0.02
+
+
+def _remember(track, item, top, t):
+    """Only measured, complete outlines may seed the short-lived image template."""
+    last = track.get("_outline_view")
+    if last and (last["slot"] != track["slot"] or t - last["time"] > 2000):
+        track.pop("_outline_view")
+        last = None
+    if not item.get("bbox") or not item.get("signature") or item.get("fill", 0) < 0.80:
+        return
+    box = item["bbox"]
+    patch = _patch(top, box)
+    if last:
+        x, y, u, v = last["bbox"]
+        a, b, c, d = box
+        sides = ((c - a, u - x), (d - b, v - y))
+        if any(min(pair) < 0.78 * max(pair) for pair in sides):
+            return
+        if not _same_patch(last["patch"], patch):
+            return
+    track["_outline_view"] = {
+        "time": t,
+        "slot": track["slot"],
+        "bbox": box,
+        "signature": item["signature"],
+        "patch": patch,
+    }
+
+
+def _covers(first, second):
+    x, y, u, v = first
+    a, b, c, d = second
+    cross = max(0, min(u, c) - max(x, a)) * max(0, min(v, d) - max(y, b))
+    return cross >= 0.62 * max((u - x) * (v - y), (c - a) * (d - b))
 
 
 def visible_outlines(active, shown, top, masks, t):
@@ -90,14 +152,25 @@ def visible_outlines(active, shown, top, masks, t):
 
     It never refreshes the last 3D measurement or extends the lifetime of a track.
     """
-    visible = {g["id"] for g in shown}
+    visible = {g["id"]: g for g in shown}
     matches = {}
     for key, track in active.items():
-        if key in visible or track.get("retired") or t - track["time"] > 2000:
+        if track.get("retired") or not 0 <= t - track["time"] <= 2000:
             continue
-        if track.get("consistent", 0) < 3 or track.get("model") or not track.get("bbox"):
+        if track.get("consistent", 0) < 3 or track.get("model"):
             continue
-        x, y, u, v = track["bbox"]
+        if key in visible:
+            _remember(track, visible[key], top, t)
+            continue
+        # A partial depth observation can lose its bbox or shrink it to a sliver.
+        # Keep the last clean image for comparison, never as the returned box.
+        ref = track.get("_outline_view")
+        if ref and (t - ref["time"] > 2000 or ref["slot"] != track["slot"]):
+            continue
+        bbox = ref["bbox"] if ref else track.get("bbox")
+        signature = ref["signature"] if ref else track.get("signature")
+        if not bbox or not signature:
+            continue
         for j, m in enumerate(masks):
             if m["score"] < 0.65:
                 continue
@@ -105,21 +178,26 @@ def visible_outlines(active, shown, top, masks, t):
             a, b, w, h = cv.boundingRect(poly)
             if min(a, b) < 0 or a + w > top.shape[1] or b + h > top.shape[0]:
                 continue
-            cross = max(0, min(u, a + w) - max(x, a)) * max(0, min(v, b + h) - max(y, b))
-            if cross < 0.62 * max(w * h, (u - x) * (v - y)):
+            box = [a, b, a + w, b + h]
+            if not _covers(bbox, box) or any(
+                g.get("bbox") and _covers(g["bbox"], box) for g in shown
+            ):
+                continue
+            if ref and not _same_patch(ref["patch"], _patch(top, box)):
                 continue
             mask = np.zeros((h, w), np.uint8)
             cv.fillPoly(mask, [np.int32(poly - [a, b])], 1)
             sample = top[b : b + h : 3, a : a + w : 3][mask[::3, ::3] > 0]
             if len(sample) < 36:
                 continue
-            if np.abs(np.subtract(track["signature"], _descriptor(sample))).sum() > 0.55:
+            if np.abs(np.subtract(signature, _descriptor(sample))).sum() > 0.55:
                 continue
-            matches.setdefault(j, []).append(
-                {"id": key, "bbox": [a, b, a + w, b + h], "slot": track["slot"]}
-            )
-    unique = [v[0] for v in matches.values() if len(v) == 1]
-    return [g for g in unique if sum(q["id"] == g["id"] for q in unique) == 1]
+            matches.setdefault(j, []).append({"id": key, "bbox": box, "slot": track["slot"]})
+    # Reject ambiguous masks and tracks before dropping contested alternatives.
+    ids = [g["id"] for group in matches.values() for g in group]
+    return [
+        group[0] for group in matches.values() if len(group) == 1 and ids.count(group[0]["id"]) == 1
+    ]
 
 
 def overlay_boxes(items, transform, shape):

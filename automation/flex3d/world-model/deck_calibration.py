@@ -113,6 +113,17 @@ def triangulate(a, b, uv, xy, tolerance=2.0):
     return xyz, valid
 
 
+def board_hint(image):
+    """Cheap live prefilter only. Never use these reduced pixels to estimate a pose."""
+    params = cv.aruco.DetectorParameters()
+    params.adaptiveThreshWinSizeMin = params.adaptiveThreshWinSizeMax = 11
+    params.minMarkerPerimeterRate = 0.035
+    detector = cv.aruco.ArucoDetector(BOARD.getDictionary(), params)
+    thumb = cv.resize(image, None, fx=0.5, fy=0.5, interpolation=cv.INTER_AREA)
+    ids = detector.detectMarkers(thumb)[1]
+    return ids is not None and bool(set(ids.ravel()).intersection(BOARD.getIds()))
+
+
 def corners(image):
     pts, ids, _, _ = cv.aruco.CharucoDetector(BOARD).detectBoard(image)
     if ids is None or len(ids) < 6:
