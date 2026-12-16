@@ -76,7 +76,7 @@ function angle(name){
   for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',String(name===b.id))
   setView(name==='whole'?'overview':'top')
   if(name!=='whole'){
-    camera.position.set(...{iso:twin?[.17,-.57,.67]:[.44,-.72,.73],top:[.023,.125,twin ? .94 : 1.27],side:[1.20,.11,.29]}[name])
+    camera.position.set(...{iso:twin?[.14,-.29,.84]:[.44,-.72,.73],top:[.023,.125,twin ? .94 : 1.27],side:[1.20,.11,.29]}[name])
     controls.target.set(.023,.127,.025)
     camera.fov=32
     camera.updateProjectionMatrix()

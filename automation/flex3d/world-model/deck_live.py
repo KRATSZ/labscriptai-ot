@@ -76,6 +76,11 @@ def from_config(config):
             catalog=load_catalog(export),
             proposals=proposals,
             excluded_views=options.get("excluded_views", ()),
+            fixtures=options.get("fixtures", ()),
+            valid_background={
+                k: cv.imread(str(config.parent / path), 0)
+                for k, path in options.get("valid_background", {}).items()
+            },
         ),
         profile,
         export,
@@ -95,6 +100,7 @@ class Bridge:
         self.index = 0
         self.journal = journal
         self.confirmed = {}
+        self.overlay_until = dict.fromkeys(VIEWS, 0.0)
 
     def confirm(self, item):
         """Record an appearance example without tying the SKU to a deck slot."""
@@ -143,6 +149,9 @@ class Bridge:
     def poll(self, last, overlay=None):
         with self.lock:
             self.deadline = monotonic() + 2
+            for k in VIEWS:
+                if overlay is None or overlay == k:
+                    self.overlay_until[k] = self.deadline
             if not self.running:
                 self.running = True
                 self.phase = "连接三路相机中"
@@ -243,7 +252,9 @@ class Bridge:
                         print(type(exc).__name__, str(exc)[:110], flush=True)
                         continue
                     frame["photos"] = dict(zip(VIEWS, self.model.pool.map(thumbnail, jpg.values())))
-                    used = frame["views"]
+                    # Only perform the colour warp for active overlay readers.
+                    with self.lock:
+                        used = [k for k in frame["views"] if self.overlay_until[k] > monotonic()]
                     frame["aligned"] = dict(
                         zip(
                             used,

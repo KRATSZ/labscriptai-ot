@@ -132,9 +132,76 @@ def _supported(item):
     return count >= 2 and item.get("supported", 1) > 0
 
 
+def _histogram_distance(a, b):
+    """Total variation for comparable top-view histograms, or no cue."""
+    if not a or not b or len(a) != len(b):
+        return None
+    if any(not math.isfinite(v) or v < 0 for hist in (a, b) for v in hist):
+        return None
+    sa, sb = sum(a), sum(b)
+    if not sa or not sb:
+        return None
+    return 0.5 * sum(abs(x / sa - y / sb) for x, y in zip(a, b))
+
+
+def _overlap(a, b):
+    # The observed patch can cover just a small part of the full array.
+    if not a or not b or len(a) != 4 or len(b) != 4:
+        return None
+    areas = []
+    for x, y, u, v in (a, b):
+        if not (u > x and v > y):
+            return None
+        areas.append((u - x) * (v - y))
+    w = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    h = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    return w * h / min(areas)
+
+
+def _on_grid(grid, patch):
+    """A partial surface may appear near a rim, not the object origin."""
+    if patch.get("supported", 0) < 16 or grid.get("supported", 12) < 12:
+        return False
+    x, y, z = (p - g for p, g in zip(patch["center"], grid["center"]))
+    a = math.radians(grid.get("yaw", 0))
+    c, s = math.cos(a), math.sin(a)
+    # Same footprint as the multi-view contour in deck_arrays.
+    return abs(z) <= 10 and abs(c * x + s * y) <= 65 and abs(c * y - s * x) <= 44
+
+
+def _outline(item):
+    # High chroma over much of a compact mask is useful across lighting changes.
+    # Neutral, clipped and poorly supported fragments stay on short memory only.
+    hist = item.get("signature", [])
+    if len(hist) != 16 or sum(hist[:12]) < 0.55 or item.get("fill", 0) < 0.76:
+        return None
+    x, y, u, v = item["bbox"]
+    return sorted([u - x, v - y]), item["center"][2], hist
+
+
+def _visual_match(track, item, t):
+    current = _outline(item)
+    if current is None or track.get("consistent", 0) < 3:
+        return False
+    shape, z, hist = track["outline"]
+    dims, height, signature = current
+    if abs(z - height) > 8 or any(abs(a - b) > max(a, b) * 0.22 for a, b in zip(shape, dims)):
+        return False
+
+    # Bin neighbours share colour mass. This avoids a hard decision on a hue boundary.
+    def smooth(values):
+        return [
+            0.5 * v + 0.25 * (values[(i - 1) % 12] + values[(i + 1) % 12])
+            for i, v in enumerate(values[:12])
+        ] + values[12:]
+
+    diff = _histogram_distance(smooth(hist), smooth(signature))
+    return diff is not None and diff < 0.19 and t - track["outline_time"] <= 45000
+
+
 def _distance(track, item, t):
     """Rank observable associations. A slot name never counts as evidence."""
-    if track["cols"] != item["cols"]:
+    if item["cols"] and item["cols"] != track.get("grid_cols", item["cols"]):
         return math.inf
     model = item.get("model")
     if model and track["model"] and model != track["model"]:
@@ -145,18 +212,65 @@ def _distance(track, item, t):
     if hue_error > 55:
         return math.inf
 
+    hist = _histogram_distance(track.get("signature"), item.get("signature"))
+    if hist is not None and hist > 0.55:
+        return math.inf
+    overlap = _overlap(track.get("bbox"), item.get("bbox"))
+    appearance_cost = 0.5 * hue_error + 45 * (hist or 0)
     dt = t - track["time"]
     xyz, previous = item["center"], track["center"]
     displacement = math.dist(xyz, previous)
     dz = abs(xyz[2] - previous[2])
+    if (
+        dz > 18
+        and (not track["cols"] or not item["cols"])
+        and (track.get("bbox") or item.get("bbox"))
+    ):
+        # A high foreground layer crossing a lower surface cannot inherit it
+        # on proximity alone. Both positions remain independent observations.
+        return math.inf
+    if track.get("model") and item["cols"] and not model and dz > 9 and not item.get("bbox"):
+        return math.inf
+    if track.get("consistent", 0) >= 3 and abs(track["outline"][1] - xyz[2]) > 15:
+        return math.inf
+    # Use the same score for competing returns. Location after disappearance
+    # cannot break a tie between two genuinely indistinguishable instances.
+    if dt > _CONTINUOUS_MS and _visual_match(track, item, t):
+        return 12.0
+    if dt > _MEMORY_MS or track.get("retired"):
+        return math.inf
+    if dt > _CONTINUOUS_MS and dz > 15 and (item.get("bbox") or track.get("bbox")):
+        return math.inf
+    if bool(track["cols"]) != bool(item["cols"]):
+        grid, patch = (item, track) if item["cols"] else (track, item)
+        if (
+            dt > _CONTINUOUS_MS and (not overlap or overlap < 0.7 or hist is None or hist > 0.25)
+        ) or not _on_grid(grid, patch):
+            return math.inf
+        if overlap is not None and overlap < 0.25:
+            return math.inf
+        if abs(track.get("grid_z", grid["center"][2]) - grid["center"][2]) > 9:
+            return math.inf
+        # Do not infer motion from a change of reference point.
+        return displacement + appearance_cost
+
+    if overlap is not None and overlap > 0.7 and dz <= 9 and hist is not None and hist < 0.35:
+        # Changes in the visible fraction of a surface are not object velocity.
+        return 5 * (1 - overlap) + 10 * hist
     if displacement > min(250, 24 + 0.65 * dt):
+        return math.inf
+    if overlap == 0 and displacement < 12:
         return math.inf
     if dt > _CONTINUOUS_MS:
         # After a gap there is no reliable velocity. A distant return needs a
         # compatible signature and an unambiguous assignment. A changed surface
         # is a patch of visible points, so its height alone is not a signature.
         same_grid = item["cols"] and dz <= 5
-        same_appearance = (model and model == track["model"]) or (both and hue_error < 20)
+        same_appearance = (
+            (model and model == track["model"])
+            or (both and hue_error < 20)
+            or (hist is not None and hist < 0.15)
+        )
         if displacement > 30 and not (same_grid or same_appearance):
             return math.inf
         if item["cols"] and dz > 9:
@@ -168,7 +282,7 @@ def _distance(track, item, t):
     if dt <= _CONTINUOUS_MS and track.get("velocity"):
         horizon = min(dt, 200)
         forecast = [x + v * horizon for x, v in zip(previous, track["velocity"])]
-    return 0.65 * math.dist(forecast, xyz) + 0.35 * displacement + 0.5 * hue_error
+    return 0.65 * math.dist(forecast, xyz) + 0.35 * displacement + appearance_cost
 
 
 def _associate(items, tracks, t):
@@ -222,7 +336,10 @@ class Evidence:
             # indicate that the object was physically removed.
             stable = r["seen"] >= 2 and "pending" not in r
             if t - r["time"] > (_MEMORY_MS if stable else _CONTINUOUS_MS):
-                del self.active[i]
+                if r.get("consistent", 0) >= 3 and t - r["outline_time"] <= 45000:
+                    r["retired"] = True
+                else:
+                    del self.active[i]
 
         items = [item for item in items if _supported(item)]
         linked, ambiguous = _associate(items, self.active, t)
@@ -230,6 +347,8 @@ class Evidence:
         visible = []
         for j, g in enumerate(items):
             g.pop("reacquired", None)
+            g.pop("possible_return", None)
+            g.pop("provisional", None)
             g.pop("uncertain", None)
             g.pop("id", None)
             if j in ambiguous:
@@ -239,8 +358,11 @@ class Evidence:
                 i = linked[j]
                 r = self.active[i]
                 dt = t - r["time"]
+                if r.pop("retired", False) or (dt > _CONTINUOUS_MS and _visual_match(r, g, t)):
+                    g["possible_return"] = True
                 if (
                     g["cols"]
+                    and r["cols"]
                     and abs(g["center"][2] - r["center"][2]) > 9
                     and math.dist(g["center"][:2], r["center"][:2]) < 12
                     and abs(r.get("pending", -100) - g["center"][2]) > 4
@@ -249,17 +371,39 @@ class Evidence:
                     r["pending"] = g["center"][2]
                     continue
                 r.pop("pending", None)
-                if r.get("missed") or dt > _CONTINUOUS_MS:
+                if r.get("missed") or dt > _CONTINUOUS_MS or r["cols"] != g["cols"]:
                     g["reacquired"] = True
                     r.pop("velocity", None)
-                else:
+                elif g["cols"] or not g.get("bbox"):
                     r["velocity"] = [(x - y) / dt for x, y in zip(g["center"], r["center"])]
+                else:
+                    r.pop("velocity", None)
             else:
                 i = self.next_id
                 self.next_id += 1
-                r = self.active[i] = {"cols": g["cols"], "seen": 0, "model": None, "hue": None}
+                r = self.active[i] = {"seen": 0, "model": None, "hue": None}
             used.add(i)
             r.update(time=t, center=g["center"], slot=g["slot"], seen=r["seen"] + 1, missed=False)
+            r.update(cols=g["cols"], yaw=g.get("yaw", 0), bbox=g.get("bbox"))
+            r["supported"] = g.get("supported", 12 if g["cols"] else 0)
+            outline = _outline(g)
+            if outline:
+                if "outline" in r and abs(outline[1] - r["outline"][1]) > 8:
+                    r["consistent"] = 0
+                r["consistent"] = r.get("consistent", 0) + 1
+                if "outline" not in r or g["fill"] >= r["best_fill"] or r["consistent"] < 3:
+                    r.update(outline=outline, best_fill=g["fill"])
+                r["outline_time"] = t
+            if g.get("signature"):
+                r["signature"] = g["signature"]
+            if g["cols"]:
+                # Keep geometry as a veto across a patch-only interval. Never
+                # publish the old model or its centre for an anonymous patch.
+                r["grid_cols"]=g["cols"]
+                if g.get("model") or not r["model"]:
+                    # Do not overwrite the geometry used for bridging on a
+                    # partial grid that has lost its previous mesh match.
+                    r["grid_z"]=g["center"][2]
             if g.get("model"):
                 r["model"] = g["model"]
             hue = _hue(g)
@@ -276,8 +420,13 @@ class Evidence:
             if i in used:
                 continue
             r["missed"] = True
+            if r.get("retired"):
+                continue
             if changes.get(r["slot"]) == "cleared":
-                del self.active[i]
+                if r.get("consistent", 0) >= 3:
+                    r["retired"] = True
+                else:
+                    del self.active[i]
             elif r["cols"] or r["seen"] >= 2:
                 lost.append(r["slot"])
         return visible, lost

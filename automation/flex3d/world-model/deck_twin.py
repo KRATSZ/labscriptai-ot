@@ -12,7 +12,10 @@ from deck_catalog import annotate
 from deck_depth import Sweep, available_views, rectmap
 from deck_evidence import Evidence, changed_surfaces
 from deck_fiducial import board_pose
+from deck_identity import describe, overlay_boxes, visible_outlines
+from deck_instances import static_instances
 from deck_rim import RimVerifier
+from deck_visibility import Visibility
 
 
 class Changes:
@@ -26,6 +29,7 @@ class Changes:
         self.maps = {}
         self.baseline = {}
         self.empty = set(empty)
+        self.valid = {}
         self.memory = {}
         x, y = np.meshgrid(np.arange(-58, 59, 3), np.arange(-37, 38, 3))
         self.names = list(slots)
@@ -33,6 +37,7 @@ class Changes:
             centers = np.array(list(slots.values()))[:, :2].T[:, :, None, None]
             u, v = centers
             self.maps[k] = rectmap(c, x + u, y + v, 0)
+            self.valid[k] = np.ones(len(self.names), bool)
             uv = self.maps[k][0].reshape(len(slots), -1, 2)
             valid = ((uv >= 3) & (uv < np.array(c.size) - 3)).all(axis=2)
             for i, name in enumerate(slots):
@@ -53,16 +58,18 @@ class Changes:
                 for k in available_views(images)
             ]
         ).T
+        for i, key in enumerate(available_views(images)):
+            ratios[~self.valid[key], i] = np.nan
         return self.update(t, ratios)
 
     def update(self, t, ratios):
         result = {}
-        for name, r in zip(self.names, ratios):
+        for name, r in zip(self.names, np.asarray(ratios)):
             state = (
                 "different"
-                if r[0] > 0.14 and max(r[1:]) > 0.10
+                if r[0] > 0.14 and np.any(r[1:] > 0.10)
                 else ("baseline" if len(r) == len(VIEWS) else "partial")
-                if max(r) < 0.055
+                if np.all(r < 0.055)
                 else "uncertain"
             )
             prev = self.memory.get(name)
@@ -110,6 +117,8 @@ class Twin:
         catalog=None,
         proposals=None,
         excluded_views=(),
+        fixtures=(),
+        valid_background=None,
     ):
         self.cams = {k: Camera(**profile["cameras"][k]) for k in VIEWS}
         self.catalog = catalog or {}
@@ -129,6 +138,7 @@ class Twin:
         self.slots = {k: v["center_mm"] for k, v in scene["deck"]["slot_centers"].items()}
         self.anchors = {k: Anchor(v) for k, v in anchors.items()} if anchors else {}
         self.transforms = {}
+        reference_raw = references["default"] if references else {}
         if self.anchors and references:
             references = {
                 tag: {k: self.anchors[k].apply(im)[0] for k, im in views.items()}
@@ -142,11 +152,35 @@ class Twin:
             if shift.shape != (2,) or not np.isfinite(shift).all() or np.linalg.norm(shift) > 12:
                 raise ValueError("Invalid camera reference shift")
             self.anchors[k].reference_shift = shift
+        self.fixtures = set(fixtures)
+        self.valid_background = {}
+        for k, m in (valid_background or {}).items():
+            if (
+                m is None
+                or k not in self.anchors
+                or k not in reference_raw
+                or m.shape[::-1] != self.cams[k].size
+            ):
+                raise ValueError("Invalid background validity mask")
+            M = self.anchors[k].estimate(reference_raw[k])
+            self.valid_background[k] = cv.warpAffine(m, M, self.cams[k].size) > 254
+        self.visibility = Visibility(self.cams, self.slots, references) if references else None
         self.sweep = Sweep(self.cams)
         self.arrays = Arrays(self.cams)
         self.references = references
         self.evidence = Evidence()
         self.changes = Changes(self.cams, self.slots, references, empty) if references else None
+        for k, valid in self.valid_background.items():
+            for gate in (self.changes, self.visibility):
+                samples = cv.remap(
+                    valid.astype("uint8") * 255, *gate.maps[k], cv.INTER_LINEAR
+                ).reshape(len(self.slots), -1)
+                ok = (samples == 255).all(1)
+                gate.valid[k] &= ok
+                if gate is self.changes:
+                    gate.empty.difference_update(
+                        name for name, good in zip(self.slots, ok) if not good
+                    )
         self.pool = ThreadPoolExecutor(4)
         self.last = None
 
@@ -233,20 +267,42 @@ class Twin:
         changes = self.changes.compare(images, t) if self.changes else {}
         surfaces = []
         if self.references:
-            support = [(self.cams[k], images[k], self.references["default"][k]) for k in used]
+            support = []
+            for k in used:
+                ref = self.references["default"][k]
+                if k in self.valid_background:
+                    ref = np.where(self.valid_background[k], ref, images[k])
+                support.append((self.cams[k], images[k], ref))
             # Search the full measured volume. Slot changes are not prerequisites
             # for finding an object and cannot establish its identity.
             surfaces = changed_surfaces(cloud, support, arrays, board, top, masks)
-            for g in surfaces:
-                g["slot"] = self.slot(g["center"])
+        if masks:
+            occupied = arrays + surfaces + ([board] if board else [])
+            stationary = static_instances(cloud, self.cams["top"], top, masks, occupied)
+            surfaces.extend(g for g in stationary if self.slot(g["center"]) not in self.fixtures)
+            describe(arrays + surfaces, self.cams["top"], top, masks)
+        for g in surfaces:
+            g["slot"] = self.slot(g["center"])
         if self.last is None:
             self.evidence.active.clear()
+            if self.visibility:
+                self.visibility.last = None
         shown, lost = self.evidence.update(t, arrays + surfaces, changes)
         arrays = [g for g in shown if g["cols"]]
         surfaces = [g for g in shown if not g["cols"]]
+        outlines = visible_outlines(self.evidence.active, shown, top, masks, t) if masks else []
+        reviews = (
+            self.visibility.update(images, t, shown + outlines + ([board] if board else []))
+            if self.visibility
+            else []
+        )
+        boxes = overlay_boxes(shown + outlines, self.transforms["top"], top.shape) if masks else []
         self.last = dict(times)
         return {
             "views": list(used),
+            "outlines": outlines,
+            "boxes": boxes,
+            "regions": reviews,
             "lost": lost,
             "surfaces": surfaces,
             "time_ms": t,

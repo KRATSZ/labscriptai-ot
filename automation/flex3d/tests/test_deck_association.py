@@ -6,6 +6,7 @@ from test_deck_sync import AVAILABLE
 
 if AVAILABLE:
     from deck_evidence import Evidence
+    from deck_live import Bridge
 
 
 def surface(x, *, hue=None, slot="cross", views=2):
@@ -98,6 +99,84 @@ class AssociationTests(unittest.TestCase):
         self.assertEqual(self.observe(100, between), [])
         self.assertTrue(between["uncertain"])
         self.assertNotIn("id", between)
+
+    def test_rim_patch_and_grid_share_id_but_not_pose_or_manual_confirmation(self):
+        grid = dict(array(90), yaw=90, bbox=[20, 12, 100, 139])
+        edge = dict(surface(90), center=[90, 150, 54], bbox=[42, 105, 64, 135])
+        (a,) = self.observe(0, grid.copy())
+        (b,) = self.observe(32, edge.copy())
+        self.assertEqual(b["id"], a["id"])
+        self.assertTrue(b["provisional"])
+        self.assertTrue(b["reacquired"])
+        self.assertEqual(b["center"], edge["center"])
+        self.assertNotIn("model", b)
+        self.assertNotIn("yaw", b)
+        self.assertFalse(self.observe(64, edge.copy())[0]["provisional"])
+        self.assertFalse(self.observe(100))
+        (c,) = self.observe(240, grid.copy())
+        self.assertEqual(c["id"], a["id"])
+        self.assertTrue(c["reacquired"])
+        self.assertNotIn("provisional", c)
+        # Even if no intervening frame reached the UI, the old label is stale.
+        bridge = Bridge.__new__(Bridge)
+        bridge.confirmed = {a["id"]: {"model": "chosen", "height": 55, "appearance": {}}}
+        bridge.apply_confirmations({"arrays": [c]})
+        self.assertFalse(bridge.confirmed)
+        self.assertIsNone(c["model"])
+
+    def test_no_bridge_with_weak_or_conflicting_evidence(self):
+        for patch in (
+            dict(surface(100), supported=3),
+            dict(surface(100), center=[100, 145, 55]),  # outside the short side
+            dict(surface(100), center=[100, 90, 75]),
+            dict(surface(100), bbox=[80, 30, 96, 70]),
+            dict(surface(100), signature=[0, 1]),
+        ):
+            with self.subTest(patch=patch):
+                self.e = Evidence()
+                (a,) = self.observe(0, dict(array(100), bbox=[10, 20, 70, 75], signature=[1, 0]))
+                (b,) = self.observe(100, patch)
+                self.assertNotEqual(a["id"], b["id"])
+
+    def test_patch_cannot_launder_incompatible_grid_or_model(self):
+        for other in (
+            dict(array(60), cols=6),
+            array(60, "other"),
+            dict(array(60), center=[60, 90, 39]),
+        ):
+            with self.subTest(other=other):
+                self.e = Evidence()
+                (a,) = self.observe(0, array(60, "first"))
+                (b,) = self.observe(100, surface(60))
+                (c,) = self.observe(200, other)
+                self.assertEqual(a["id"], b["id"])
+                self.assertNotEqual(b["id"], c["id"])
+
+    def test_shared_patch_between_grids_is_ambiguous(self):
+        self.observe(0, array(70), array(198))
+        patch = surface(134)
+        self.assertFalse(self.observe(100, patch))
+        self.assertTrue(patch["uncertain"])
+        self.assertNotIn("id", patch)
+
+    def test_histogram_distinguishes_swaps_and_short_occlusion(self):
+        def patch(x, histogram):
+            return dict(surface(x), signature=histogram, bbox=[x, 0, x + 20, 25])
+
+        left, right = self.observe(0, patch(35, [1, 0]), patch(120, [0, 1]))
+        self.observe(80, patch(35, [0.95, 0.05]), patch(120, [0, 1]))
+        self.assertFalse(self.observe(180))
+        a, b = self.observe(1200, patch(35, [0.05, 0.95]), patch(120, [0.9, 0.1]))
+        self.assertEqual((right["id"], left["id"]), (a["id"], b["id"]))
+        self.assertTrue(a["reacquired"] and b["reacquired"])
+
+    def test_invalid_histogram_is_not_a_match_across_a_gap(self):
+        for histogram in ([0, 0], [-1, 2], [float("nan"), 1], [1]):
+            self.e = Evidence()
+            (a,) = self.observe(0, dict(surface(100), signature=[1, 0]))
+            self.observe(70, dict(surface(100), signature=[1, 0]))
+            (b,) = self.observe(800, dict(surface(210), signature=histogram))
+            self.assertNotEqual(b["id"], a["id"])
 
     def test_timestamp_reset_invalidates_a_track(self):
         (a,) = self.observe(100, surface(85))

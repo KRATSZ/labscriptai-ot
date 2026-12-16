@@ -11,7 +11,7 @@ if(twin){
   }
   $('source').textContent=live?'相机待机 · 点击连接后开始观测':frames[0]?.span_ms==null?('历史照片 · '+(frames[0]?.experiment||'未验证同步')):(frames[0]?.experiment||'现场采样回放 · 停留时间已缩短')
   const aside=document.querySelector('aside')
-  aside.insertAdjacentHTML('afterbegin','<div id="photos"><button data-k="top">顶视</button><button data-k="side">右侧</button><button data-k="front">近景</button></div><img hidden alt="同组相机原图" id="photo">')
+  aside.insertAdjacentHTML('afterbegin','<div id="photos"><button data-k="top">顶视</button><button data-k="side">右侧</button><button data-k="front">近景</button></div><div style="position:relative"><img hidden alt="同组相机原图" id="photo"><svg id="annotations" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></svg></div>')
   $('tracks').insertAdjacentHTML('afterend','<div id="zones"></div>')
   const playbar=document.querySelector('.playback')
   playbar.hidden=live
@@ -99,13 +99,13 @@ if(twin){
   backdrop.layers.set(1)
   backdrop.renderOrder=-100
   backdrop.frustumCulled=false
-  let previousView=''
+  let previousView='',cadPose=''
   if(renderer.extensions.has('EXT_color_buffer_float')){
     scene.add(backdrop)
     draw=cam=>{
       cam.updateMatrixWorld()
       const size=renderer.getDrawingBufferSize(new THREE.Vector2())
-      const stamp=[size.x,size.y,...cam.matrixWorld.elements,...cam.projectionMatrix.elements,$('whole').getAttribute('aria-pressed')].join(',')
+      const stamp=[cadPose,size.x,size.y,...cam.matrixWorld.elements,...cam.projectionMatrix.elements,$('whole').getAttribute('aria-pressed')].join(',')
       if(stamp!==previousView){
         target.setSize(size.x,size.y)
         renderer.setRenderTarget(target)
@@ -161,7 +161,7 @@ if(twin){
     $('depth').checked=false
     $('rings').checked=false
     $('choose').options[0].textContent='自动匹配'
-    notes[0].textContent='亮青色点为实测变化区域，编号仅供短时跟踪。固定设备按已知布局显示。待核可能是变化或遮挡。'
+    notes[0].textContent='青点为实测表面。黄框仅有顶视轮廓。遮挡后重现的编号是推测，固定模块按已知布局显示。'
   }
   notes[1].textContent='拖动旋转，滚轮缩放。型号由物品库推断，架高可来自定义。手选仅作对照，≈ 表示按定义近似绘制。'
   const prototypes=new Map()
@@ -197,7 +197,7 @@ if(twin){
       obj.updateMatrix()
       const group=new THREE.Group()
       group.add(obj)
-      group.traverse(o=>o.layers.set(1))
+      group.traverse(o=>o.layers.set(0))
       active.set(key,group)
       scene.add(group)
     }
@@ -255,6 +255,28 @@ if(twin){
       render()
     }
   }
+  function annotatePhoto(){
+    const svg=$('annotations'),photo=$('photo')
+    svg.replaceChildren()
+    if(k!=='top'||photo.hidden||!current?.boxes?.length||!photo.naturalWidth)return
+    const width=photo.naturalWidth,height=photo.naturalHeight
+    svg.setAttribute('viewBox','0 0 '+width+' '+height)
+    function add(tag,attrs){
+      const el=document.createElementNS('http://www.w3.org/2000/svg',tag)
+      for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value)
+      svg.append(el)
+      return el
+    }
+    for(const {box,id,depth} of current.boxes){
+      const [x,y,u,v]=box.map((a,i)=>a*(i%2?height:width))
+      const fill=depth?'#66ffed':'#ffca73'
+      add('rect',{x,y,width:u-x,height:v-y,fill:'none',stroke:fill,'stroke-width':2.5,rx:3})
+      const ty=Math.max(0,y-23)
+      add('rect',{x,y:ty,width:48,height:23,fill,rx:3})
+      add('text',{x:x+4,y:ty+18,fill:'#102431','font-weight':700,'font-size':18}).textContent='#'+id
+    }
+  }
+  $('photo').onload=annotatePhoto
   function image(){
     const aligned=overrideCamera&&current?.aligned?.[k]
     $('blend').hidden=$('overlay').hidden=!aligned
@@ -264,6 +286,7 @@ if(twin){
     $('photo').hidden=!src
     if(src)$('photo').src=src
     else $('photo').removeAttribute('src')
+    annotatePhoto()
     for(const b of $('photos').children)b.setAttribute('aria-pressed',String(b.dataset.k===k))
   }
   for(const b of $('photos').children)b.onclick=()=>{k=b.dataset.k;image();render()}
@@ -276,7 +299,18 @@ if(twin){
   // The watchdog can run immediately after a slow software WebGL draw.
   // Hide stale pixels and clear all observations immediately. Defer drawing
   // the empty stage briefly so an identical fresh pose can reuse the canvas.
-  let pendingClear
+  let pendingClear,drawnAt=0,drawnPatches=[]
+  function stablePatches(items){
+    if(items.length!==drawnPatches.length)return false
+    if(items.length&&performance.now()-drawnAt>450)return false
+    return items.every((g,i)=>{
+      const old=drawnPatches[i]
+      return old.id===g.id&&old.slot===g.slot&&
+        Math.abs(old.supported-g.supported)<.2*g.supported&&
+        g.center.every((x,n)=>Math.abs(old.center[n]-x)<=2)&&
+        g.bbox&&old.bbox&&g.bbox.every((x,n)=>Math.abs(old.bbox[n]-x)<=3)
+    })
+  }
   const drawScene=draw
   draw=cam=>{
     clearTimeout(pendingClear)
@@ -350,23 +384,35 @@ if(twin){
       if(labels.has(g))follow(g,model,visible)
     }
     for(const [key,obj] of active)if(!visible.has(key)){scene.remove(obj);active.delete(key)}
+    // Reuse the precise mesh colour/depth pass while only sparse samples
+    // change. Removal, rotation, model selection and position all invalidate it.
+    cadPose=JSON.stringify([...active].map(([key,obj])=>[key,...obj.position.toArray(),obj.rotation.z]))
     points(contours,edgePoints)
     points(holes,centers)
     $('count').textContent=f?(f.points_mm.length+' 个匹配点'):''
     $('sync').textContent=f?(f.span_ms==null?'历史照片 · 未测同步差':'帧差 '+f.span_ms.toFixed(1)+' ms')+(f.hz?'　'+f.hz.toFixed(1)+' 组/秒':''):''
-    $('tracks').textContent=pose?pose.slot+' 标定板 · '+pose.views+' 路定位':Object.keys(catalog).length?(f?'模型 '+labels.size+' 件 · 待认 '+(grids.length-labels.size)+' 件 · 变化区域 '+surfaces.length+' 处':'等待相机观测'):'标定板未定位'
+    $('tracks').textContent=pose?pose.slot+' 标定板 · '+pose.views+' 路定位':Object.keys(catalog).length?(f?'模型 '+labels.size+' 件 · 待认 '+(grids.length-labels.size)+' 件 · 未命名表面 '+surfaces.length+' 处':'等待相机观测'):'标定板未定位'
     $('events').textContent=pose?'X '+pose.center[0].toFixed(1)+'　Y '+pose.center[1].toFixed(1)+'　Z '+pose.center[2].toFixed(1)+'　'+pose.yaw.toFixed(1)+'°':''
     for(const [idx,name] of slots.entries()){
       const g=grids.find(h=>h.slot===name),change=f?.changes?.[name]
       const surface=f?.surfaces?.find(g=>g.slot===name)
-      const obs=pose?.slot===name?'标定板':g?(labels.get(g)||'待认')+' #'+g.id:surface?(surface.provisional?'候选':'变化')+' #'+surface.id:f?.lost?.includes(name)?'不可见':null
+      const outline=f?.outlines?.find(h=>h.slot===name)
+      const region=f?.regions?.find(h=>h.slot===name)
+      const obs=pose?.slot===name?'标定板':g?(labels.get(g)||'待认')+' #'+g.id:surface?(surface.provisional?'候选':'待认')+' #'+surface.id:outline?'顶视 #'+outline.id:region?'两路待核':f?.lost?.includes(name)?'不可见':null
       cells[idx].textContent=name+' '+(obs||({added:'新增?',cleared:'恢复空位',changed:'变化',restored:'恢复',uncertain:'待核'})[change]||(bin&&fixedNames[name])||'—')
-      cells[idx].className=surface||g&&!labels.has(g)?'check':obs?'found':change?'check':''
-      cells[idx].title=surface?'变化区域估计位置 '+surface.center.join(', ')+' mm':g?(catalog[g.model]?.label||'待认')+' · 支持 '+g.supported+' 个孔心，'+(g.height_source==='definition'?'模型顶面 ':'表面约 ')+g.center.join(', ')+' mm，长轴 '+g.yaw+'°':''
+      cells[idx].className=surface||outline||region||g&&!labels.has(g)?'check':g||pose?.slot===name?'found':change?'check':''
+      cells[idx].title=region?'两路画面细节持续变化，深度未知':outline?'仅顶视可见，未测得新深度':surface?'可见表面估计位置 '+surface.center.map(v=>v.toFixed(1)).join(', ')+' mm':g?(catalog[g.model]?.label||'待认')+' · 支持 '+g.supported+' 个孔心，'+(g.height_source==='definition'?'模型顶面 ':'表面约 ')+g.center.join(', ')+' mm，长轴 '+g.yaw+'°':''
     }
     $('warn').textContent=f?(inventory?'位置为视觉估计 · 右侧第 3 列视野有限':visible.size?'原模型比对中 · 型号未确认':'空间初算 · 全台精度待复核'):''
+    if(f?.views?.length===3)$('warn').textContent='三路定位 · 右侧对第三列覆盖有限'
     if(f?.views?.length===2)$('warn').textContent='双路定位 · '+(f.views.includes('side')?'近景':'右侧')+'未参与 · 不判移除'
-    if(surfaces.length)$('events').textContent+='　'+surfaces.map(g=>g.slot+' #'+g.id+' · '+g.supported+' 个变化点').join('　')
+    const updates=[
+      ...surfaces.map(g=>g.slot+' #'+g.id+' · '+g.supported+' 个实测点'),
+      ...(f?.outlines||[]).map(g=>g.slot+' #'+g.id+' · 仅顶视可见'),
+      ...(f?.regions||[]).map(g=>g.slot+' · 两路画面变化，深度未知'),
+      ...[...grids,...surfaces].filter(g=>g.possible_return).map(g=>'可能是 #'+g.id+' 再次出现')
+    ]
+    if(updates.length)$('events').textContent+=updates.join('　')
     // Keep refreshing the real images and telemetry. A stationary CAD scene
     // needs a new GPU draw only when a pose, selection or overlay changes.
     if(suspend && lastPose!==null){
@@ -375,10 +421,16 @@ if(twin){
       return
     }
     clearTimeout(pendingClear)
-    const stamp=live&&bin&&!pose&&!surfaces.length&&labels.size===grids.length&&!$('depth').checked&&!$('rings').checked
+    const stamp=live&&bin&&!pose&&labels.size===grids.length&&!$('depth').checked&&!$('rings').checked
       ? JSON.stringify([bin.visible,flat.visible,[...chosen],grids.map(g=>[chosen.get(String(g.id))||g.model,g.center,g.yaw])])
       : null
-    if(stamp===null||stamp!==lastPose||edgePoints.length)render()
+    // Re-draw moving observations immediately. Ignore sub-grid jitter on
+    // stationary patches for a short interval. Orbit always uses fresh points.
+    if(stamp===null||stamp!==lastPose||edgePoints.length||!stablePatches(surfaces)){
+      render()
+      drawnAt=performance.now()
+      drawnPatches=surfaces
+    }
     renderer.domElement.style.visibility=''
     lastPose=stamp
   }
