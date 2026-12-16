@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Flex | Recording review</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/player.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          width="38"
+          height="38"
+          viewBox="0 0 40 40"
+          fill="none"
+          stroke="#175bd9"
+          stroke-width="3"
+          stroke-linejoin="round"
+        >
+          <path d="M20 3 37 12 20 21 3 12Z" fill="#dbeaff" />
+          <path d="M3 12v16l17 9 17-9V12M20 21v16M3 20l17 9 17-9" /></svg
+        ><strong>Flex</strong><span>Recording review</span>
+      </div>
+      <label
+        >Session
+        <select id="session" aria-label="Recording session"></select
+      ></label>
+      <button id="save">↓ Export moment</button>
+    </header>
+    <main>
+      <div id="alert" role="alert" hidden></div>
+      <div class="meta">
+        <div>
+          <span class="tag">REPLAY</span> <b id="mode">Loading recordings…</b>
+        </div>
+        <span id="origin"></span>
+      </div>
+      <section class="grid">
+        <article id="primary">
+          <div class="panel">
+            <h2 id="title">Deck model</h2>
+            <div class="group">
+              <button id="zoom" hidden>2 s detail</button
+              ><button id="reset">Reset view</button>
+            </div>
+          </div>
+          <div id="stage">
+            <div id="scene"></div>
+            <canvas id="signal" aria-label="Recorded signal over time"></canvas>
+            <p id="empty" hidden></p>
+          </div>
+          <div class="caption" id="note"></div>
+        </article>
+        <article id="side">
+          <div class="panel">
+            <h2 id="cameraTitle">Camera</h2>
+            <div id="angles" class="group">
+              <button data-angle="top">Top</button
+              ><button data-angle="side">Right</button
+              ><button data-angle="front">Close-up</button>
+            </div>
+          </div>
+          <div id="preview">
+            <img id="photo" alt="Recorded frame" hidden /><span
+              id="placeholder"
+            ></span>
+          </div>
+          <div id="metrics"></div>
+          <div id="tags"></div>
+          <div id="quality" class="caption"></div>
+        </article>
+      </section>
+      <article class="transport">
+        <div class="row">
+          <div class="group">
+            <button
+              id="prev"
+              aria-label="Previous frame or sample"
+              title="Previous (Left)"
+            >
+              ◀|</button
+            ><button id="play">▶ Play</button
+            ><button
+              id="next"
+              aria-label="Next frame or sample"
+              title="Next (Right)"
+            >
+              |▶
+            </button>
+          </div>
+          <div class="clock">
+            <b id="now">00:00.000</b> / <span id="end"></span>
+          </div>
+          <label class="speed"
+            >Speed
+            <select id="speed" aria-label="Playback speed">
+              <option value=".25">0.25×</option>
+              <option value=".5">0.5×</option>
+              <option value="1" selected>1×</option>
+              <option value="2">2×</option>
+            </select></label
+          >
+          <span id="index"></span>
+        </div>
+        <input
+          id="scrub"
+          type="range"
+          min="0"
+          step="any"
+          value="0"
+          aria-label="Recording time"
+        />
+        <canvas id="rail" aria-label="Recorded timeline"></canvas>
+        <div class="caption" id="legend"></div>
+      </article>
+      <article class="events">
+        <div class="panel">
+          <h2 id="eventTitle">Events</h2>
+          <label id="filter" hidden
+            ><input type="checkbox" id="pressureOnly" />Pressure highlights
+            only</label
+          >
+          <button id="export">↓ Export timeline</button>
+        </div>
+        <div id="list"></div>
+      </article>
+      <footer>
+        Observation only · Gaps are shown in real time. &nbsp;
+        <a href="https://doi.org/10.1101/2025.09.30.679666" rel="noreferrer"
+          >Gao et al. · LabscriptAI · bioRxiv 2025</a
+        >
+      </footer>
+    </main>
+  </body>
+</html>

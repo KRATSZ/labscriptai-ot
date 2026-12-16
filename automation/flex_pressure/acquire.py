@@ -12,10 +12,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import requests
-from websockets.sync.client import connect
-
 from report import render
 from timing import camera_session
+from websockets.sync.client import connect
+
+DURATIONS = (12, 60)
 
 
 def check(response):
@@ -129,13 +130,16 @@ class Flex:
         finally:
             call("DELETE", path)
 
-    def readings(self):
+    def readings(self, seconds=12):
+        if seconds not in DURATIONS:
+            raise ValueError("Expected 12 or 60 seconds")
         self.require_idle()
         with self.kernel() as (ws, sid):
             self.require_idle()
-            code = (
-                Path(__file__).with_name("sensor.py").read_text(encoding="utf8")
-                + "\nawait observe_still()"
+            code = Path(__file__).with_name("sensor.py").read_text(encoding="utf8") + (
+                "\nawait observe_still(60)"
+                if seconds == 60
+                else "\nawait observe_still()"
             )
             mid = uuid.uuid4().hex
             header = {
@@ -165,10 +169,10 @@ class Flex:
                     }
                 )
             )
-            yield from self.receive(ws, mid)
+            yield from self.receive(ws, mid, seconds)
 
-    def receive(self, ws, mid):
-        deadline = time.monotonic() + 30
+    def receive(self, ws, mid, seconds=12):
+        deadline = time.monotonic() + seconds + 18
         poll = time.monotonic() + 2
         pending = ""
         end = 0
@@ -198,7 +202,7 @@ class Flex:
                             and type(after) is int
                             and end < before <= after
                             and math.isfinite(value)
-                            and count < 360
+                            and count < 30 * seconds
                         ):
                             raise ValueError("Invalid pressure packet")
                         end = after
@@ -239,17 +243,29 @@ def can_rows(lines, start, end):
             yield t, line[9:430]
 
 
-def record(flex, dest, profile):
+def record(flex, dest, profile, *, save_frames=False, seconds=12):
+    if save_frames and not profile:
+        raise ValueError("--save-frames requires --cameras")
+    if seconds not in DURATIONS:
+        raise ValueError("Expected 12 or 60 seconds")
     flex.require_idle()
     dest.mkdir(parents=True, exist_ok=False)
     rows = []
-    timing = camera_session(flex.api, profile, dest) if profile else nullcontext()
+    timing = (
+        camera_session(
+            flex.api, profile, dest, save_frames=save_frames, seconds=seconds
+        )
+        if profile
+        else nullcontext()
+    )
     with (
-        timing,
+        timing as check_cameras,
         (dest / "pressure.partial").open("x", encoding="utf8") as out,
-        closing(flex.readings()) as stream,
+        closing(flex.readings(seconds)) as stream,
     ):
         for row in stream:
+            if check_cameras:
+                check_cameras()
             rows.append(row)
             print(json.dumps(row), file=out, flush=True)
             if len(rows) % 6 == 0:
@@ -257,8 +273,9 @@ def record(flex, dest, profile):
     flex.require_idle()
     (dest / "pressure.partial").rename(dest / "pressure.jsonl")
     try:
+        records = 2500 * (seconds // 12)
         with check(
-            flex.get("/logs/can_bus.log?records=2500&format=text", stream=True)
+            flex.get(f"/logs/can_bus.log?records={records}&format=text", stream=True)
         ) as resp:
             lines = (b.decode(errors="replace").strip() for b in resp.iter_lines())
             events = list(can_rows(lines, rows[0][0] // 1000, rows[-1][1] // 1000))
@@ -283,7 +300,21 @@ if __name__ == "__main__":
         type=Path,
         help="Windows only, calibrated three-camera profile JSON",
     )
+    parser.add_argument(
+        "--save-frames",
+        action="store_true",
+        help="save paired JPEGs at up to 480 pixels wide (requires --cameras)",
+    )
+    parser.add_argument(
+        "--seconds",
+        type=int,
+        choices=DURATIONS,
+        default=12,
+        help="idle sensor observation window (default 12 seconds)",
+    )
     args = parser.parse_args()
+    if args.save_frames and not args.cameras:
+        parser.error("--save-frames requires --cameras")
     dest = Path(".agent-runs/flex-pressure") / datetime.now().strftime(
         "%Y%m%d-%H%M%S-%f"
     )
@@ -293,4 +324,6 @@ if __name__ == "__main__":
             Flex(session, os.getenv("FLEX_IP", ""), os.getenv("FLEX_SERIAL", "")),
             dest,
             args.cameras,
+            save_frames=args.save_frames,
+            seconds=args.seconds,
         )
