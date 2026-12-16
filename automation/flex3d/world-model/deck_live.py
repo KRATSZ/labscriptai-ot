@@ -5,18 +5,18 @@ import base64
 import json
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Empty, Full, Queue
 from tempfile import TemporaryDirectory
-from threading import Event, Lock, Thread
+from threading import Condition, Event, Lock, Thread, current_thread
 from time import monotonic, sleep
 from urllib.request import Request, urlopen
 
 import cv2 as cv
 import numpy as np
-
 from deck_calibration import VIEWS, Triplets
 from deck_catalog import load_catalog
 from deck_sync import package, read
@@ -100,7 +100,18 @@ def from_config(config):
 
 
 class Bridge:
-    def __init__(self, model, profile, journal=None):
+    """An optional native_sink(packet) gets the latest published group off-thread.
+
+    The packet carries seq and frame as published, a pair_index before queue
+    coalescing, sample_index after optional timed selection in seconds,
+    top_jpeg bytes, raw tags and
+    offset-corrected times (both ms), received_monotonic (seconds), and the
+    top_to_calibrated pixel affine (2 x 3 or None when no correction was applied).
+    A slow sink skips superseded groups. Call close_native() before closing its
+    output. Native bytes are never part of the HTTP response.
+    """
+
+    def __init__(self, model, profile, journal=None, native_sink=None, *, sample_interval=0):
         self.model = model
         self.wide = WideTracker(model.cams)
         self.comparison = Comparison(model.cams)
@@ -111,10 +122,67 @@ class Bridge:
         self.latest = None
         self.running = False
         self.index = 0
+        self.pair_index = 0
+        self.sample_index = 0
+        if not np.isfinite(sample_interval) or sample_interval < 0:
+            raise ValueError("Invalid sampling interval in seconds")
+        self.sample_interval = sample_interval
         self.tracking_epoch = 0
         self.journal = journal
         self.confirmed = {}
         self.overlay_until = dict.fromkeys(VIEWS, 0.0)
+        self._native_ready = Condition(self.lock)
+        self._native_sink = native_sink
+        self._native_pending = None
+        self._native_worker = None
+        if native_sink is not None:
+            if not callable(native_sink):
+                raise TypeError("native_sink must be callable")
+            self._native_worker = Thread(target=self._deliver_native, daemon=True)
+            self._native_worker.start()
+
+    def _deliver_native(self):
+        while True:
+            with self._native_ready:
+                self._native_ready.wait_for(
+                    lambda: self._native_sink is None or self._native_pending is not None
+                )
+                if self._native_sink is None:
+                    return
+                packet, self._native_pending = self._native_pending, None
+            try:
+                # Copy outside the publisher lock. Check for invalidation again
+                # after copying, before handing anything to the subscriber.
+                packet = deepcopy(packet)
+                with self.lock:
+                    sink = self._native_sink
+                    now = monotonic()
+                    if (
+                        sink is None
+                        or self.latest is None
+                        or self.index != packet["seq"]
+                        or now >= self.deadline
+                        or now - packet["received_monotonic"] >= 0.5
+                    ):
+                        continue
+                sink(packet)
+            except Exception as exc:  # noqa: BLE001 - isolate arbitrary subscriber errors
+                print("Native sink failed", type(exc).__name__, flush=True)
+            finally:
+                packet = None
+
+    def close_native(self, timeout=2.0):
+        """Discard pending work. True means the last callback has finished."""
+        with self._native_ready:
+            self._native_sink = None
+            self._native_pending = None
+            self._native_ready.notify()
+        worker = self._native_worker
+        if worker is None:
+            return True
+        if worker is not current_thread():
+            worker.join(timeout)
+        return not worker.is_alive()
 
     def confirm(self, item):
         """Record an appearance example without tying the SKU to a deck slot."""
@@ -197,6 +265,7 @@ class Bridge:
             if stop is not None:
                 stop.set()
             self.latest = None
+            self._native_pending = None
             self.confirmed.clear()
             if phase:
                 self.phase = phase
@@ -268,6 +337,7 @@ class Bridge:
         queue = Queue(maxsize=10)
         triplets = Triplets(self.profile["offset_ms"])
         samples = deque(maxlen=60)
+        due = None
         jobs = [pool.submit(self.watch, k, queue, stop) for k in VIEWS]
         while not stop.is_set() and monotonic() < self.deadline and not any(j.done() for j in jobs):
             try:
@@ -281,19 +351,33 @@ class Bridge:
                 rows.append(queue.get_nowait())
             resets = triplets.resets
             group = None
-            for row in rows:
-                pair = triplets.push(*row)
+            for key, stamp, (arrival, image) in rows:
+                # Keep the uncorrected camera label with its exact image.
+                pair = triplets.push(key, stamp, (arrival, image, stamp))
                 if pair:
+                    self.pair_index += 1
+                    # Optional cadence for a dedicated recorder. Account for
+                    # intentional sampling separately from downstream losses.
+                    if self.sample_interval:
+                        arrival = pair[1]["top"][0]
+                        if due is not None and arrival + 1e-6 < due:
+                            continue
+                        if due is None or arrival - due >= self.sample_interval:
+                            due = arrival
+                        due += self.sample_interval
+                    self.sample_index += 1
+                    selected_pair = self.pair_index
                     group = pair
             if triplets.resets != resets:
                 self._invalidate("Camera clock restarted. Waiting for synchronized frames.")
                 self._reset_tracking()
                 samples.clear()
+                due = None
                 continue
             if not group or stop.is_set():
                 continue
             times, items = group
-            received = min(t for t, _ in items.values())
+            received = min(item[0] for item in items.values())
             if monotonic() - received > 0.28:
                 continue
             jpg = {k: items[k][1] for k in VIEWS}
@@ -351,6 +435,19 @@ class Bridge:
                 self.apply_confirmations(frame)
                 self.index += 1
                 self.latest = (received, frame)
+                if self._native_sink is not None:
+                    self._native_pending = {
+                        "seq": self.index,
+                        "pair_index": selected_pair,
+                        "sample_index": self.sample_index,
+                        "frame": frame,
+                        "top_jpeg": jpg["top"],
+                        "tags": {k: items[k][2] for k in VIEWS},
+                        "times": dict(times),
+                        "top_to_calibrated": frame["registration"].get("top"),
+                        "received_monotonic": received,
+                    }
+                    self._native_ready.notify()
         for job in jobs:
             if job.done():
                 job.result()
