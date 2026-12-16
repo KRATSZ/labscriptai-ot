@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,6 +65,7 @@ class TestObserve(unittest.TestCase):
         self.cv = MagicMock()
         self.cv.error = RuntimeError
         self.cv.imread.return_value = np.zeros((270, 480, 3), dtype="uint8")
+        self.cv.imencode.return_value = (True, b"BMP")
         self.live = MagicMock()
         self.live.from_config.return_value = (
             self.model,
@@ -107,6 +109,107 @@ class TestObserve(unittest.TestCase):
         self.model.observe.side_effect = attempt
         observe.infer(self.root, self.config, self.output)
         self.assertEqual(json.loads(self.output.read_text())["index"], 2)
+
+    @staticmethod
+    def frames(count):
+        return [
+            {"index": i, "images": {k: f"{i}-{k}.jpg" for k in observe.VIEWS}}
+            for i in range(count)
+        ]
+
+    def test_one_group_lookahead_preserves_tags_buffers_and_model_order(self):
+        frames = self.frames(4)
+        main = threading.current_thread()
+        reading_second = threading.Event()
+        observing_first = threading.Event()
+        submitted = []
+        seen = []
+
+        class Pool(observe.ThreadPoolExecutor):
+            def submit(self, fn, *args, **kwargs):
+                submitted.append(fn)
+                return super().submit(fn, *args, **kwargs)
+
+        def read(path, size):
+            self.assertIsNot(threading.current_thread(), main)
+            if path.name == "1-top.jpg":
+                reading_second.set()
+                self.assertTrue(observing_first.wait(3))
+            return path.name
+
+        def attempt(times, buffers):
+            self.assertIs(threading.current_thread(), main)
+            i = len(seen)
+            self.assertEqual(len(submitted), min(i + 2, len(frames)))
+            if i == 0:
+                self.assertTrue(reading_second.wait(3))
+                observing_first.set()
+            self.assertEqual(times["top"], [2, 20, 80, 98][i])
+            self.assertEqual(
+                buffers, {k: (".bmp", f"{i}-{k}.jpg") for k in observe.VIEWS}
+            )
+            seen.append(i)
+            return self.model.observe.return_value
+
+        self.model.observe.side_effect = attempt
+        self.cv.resize.side_effect = lambda image, size, interpolation: image
+        self.cv.imencode.side_effect = lambda ext, image: (True, (ext, image))
+        with (
+            patch.object(observe, "ThreadPoolExecutor", Pool),
+            patch.object(observe, "load", return_value={"frames": frames}),
+            patch.object(observe, "read_image", side_effect=read),
+        ):
+            observe.infer(self.root, self.config, self.output)
+        rows = [json.loads(line) for line in self.output.read_text().splitlines()]
+        self.assertEqual([r["index"] for r in rows], [0, 1, 2, 3])
+        self.assertEqual([r["tags"]["top"] for r in rows], [2, 20, 80, 98])
+        self.model.continuity.reset.assert_not_called()
+
+    def test_failed_prefetch_consumed_in_order_and_next_group_recovers(self):
+        self.cv.imencode.side_effect = [
+            *[(True, b"BMP")] * 4,
+            (False, None),
+            *[(True, b"BMP")] * 3,
+        ]
+
+        def attempt(times, buffers):
+            if times["top"] == 2:
+                self.model.continuity.reset.assert_not_called()
+            else:
+                self.model.continuity.reset.assert_called_once()
+                self.assertEqual(times["top"], 80)
+            return self.model.observe.return_value
+
+        self.model.observe.side_effect = attempt
+        with patch.object(observe, "load", return_value={"frames": self.frames(3)}):
+            observe.infer(self.root, self.config, self.output)
+        rows = [json.loads(line) for line in self.output.read_text().splitlines()]
+        self.assertEqual([r["index"] for r in rows], [0, 2])
+        self.assertEqual(self.model.observe.call_count, 2)
+
+    def test_unexpected_worker_failure_joins_before_close_and_discards_output(self):
+        workers = set()
+
+        def read(path, size):
+            workers.add(threading.current_thread())
+            if path.name == "00002-side.jpg":
+                raise OSError("unreadable")
+            return self.cv.imread.return_value
+
+        def closed():
+            self.assertTrue(workers)
+            self.assertFalse(any(worker.is_alive() for worker in workers))
+
+        self.model.close.side_effect = closed
+        with (
+            patch.object(observe, "read_image", side_effect=read),
+            self.assertRaisesRegex(OSError, "unreadable"),
+        ):
+            observe.infer(self.root, self.config, self.output)
+        self.model.close.assert_called_once()
+        self.model.observe.assert_called_once()
+        self.assertFalse(self.output.exists())
+        self.assertEqual(list(self.root.glob(".inference-*")), [])
 
     def test_keep_continuation_separate_from_spatial_refinement(self):
         raw = self.model.observe.return_value

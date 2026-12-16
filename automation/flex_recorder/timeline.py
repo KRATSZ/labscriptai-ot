@@ -4,6 +4,7 @@ import itertools
 import json
 import math
 import sys
+from bisect import bisect_left
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
@@ -80,16 +81,36 @@ def _objects(arrays):
     return objects
 
 
+def _outside_recording(frames, frame, age):
+    """A polled clip may begin mid-track or skip the direct camera packet."""
+    if "seq" not in frame:  # Dense pressure sidecars must always have an anchor.
+        return False
+    stamp = round(frame["t"] - age, 2)
+    if stamp < 0:
+        return True
+    right = bisect_left(frames, stamp, key=lambda f: round(f["t"], 2))
+    if right == 0 or right == len(frames) or round(frames[right]["t"], 2) == stamp:
+        return False
+    a, b = frames[right - 1]["seq"], frames[right]["seq"]
+    return type(a) is int and type(b) is int and 0 <= a < b - 1
+
+
 def _check_continuity(frames):
     # PR15 holds a direct pose for at most 300 ms. Never refresh its timestamp
     # from a continued pose, or resume a chain after a missing observation.
     anchors = {}
+    epoch = None
     for frame in frames:
+        if frame.get("tracking_epoch") != epoch:
+            anchors.clear()
+            epoch = frame.get("tracking_epoch")
         objects, continued = frame["objects"], frame["continued"]
         current = {o["id"]: (frame["t"], o) for o in objects or []}
         slots = {o["slot"] for o in objects or []}
         if continued is not None and not isinstance(continued, list):
             raise ValueError("Invalid continued observations")
+        verified = []
+        seen = set(current)
         for obj in continued or []:
             ident = obj["id"]
             evidence = obj["continuity"]
@@ -98,7 +119,7 @@ def _check_continuity(frames):
             if (
                 objects is None
                 or type(ident) is not int
-                or ident in current
+                or ident in seen
                 or obj["slot"] in slots
                 or type(obj["supported"]) is not int
                 or obj["supported"] != 0
@@ -113,6 +134,13 @@ def _check_continuity(frames):
                 or not set(views) <= set(frame["registered_views"] or []) <= set(VIEWS)
             ):
                 raise ValueError("Invalid continued track or view evidence")
+            seen.add(ident)
+            slots.add(obj["slot"])
+            if _outside_recording(frames, frame, age):
+                # Retain the raw pictures and other detections, never the
+                # unverified pose. Do not invent a disappearance or a return.
+                frame.setdefault("unverified_ids", []).append(ident)
+                continue
             if ident not in anchors:
                 raise ValueError("Missing direct observation for continued track")
             stamp, direct = anchors[ident]
@@ -137,15 +165,18 @@ def _check_continuity(frames):
                     "Continued pose or age differs from direct observation"
                 )
             current[ident] = anchors[ident]
-            slots.add(obj["slot"])
+            verified.append(obj)
+        if continued is not None:
+            frame["continued"] = verified
         anchors = current
 
 
-def _tracks(frame):
+def _tracks(frame, unknown):
     # Changes describe the recorded output only. Lost tracks may be occluded.
     return {
         f"{o['slot'] or '?'} #{o['id']} {o['model'] or o['status'] or 'unknown'}"
         for o in itertools.chain(frame["objects"], frame["continued"] or [])
+        if o["id"] not in unknown
     }
 
 
@@ -165,9 +196,20 @@ def _camera_summary(frames):
                     "detail": f"Frames {a['index']} to {b['index']} are {interval / 1000:.3f} s apart.",
                 }
             )
+        if a.get("tracking_epoch") != b.get("tracking_epoch"):
+            events.append(
+                {
+                    "t": b["t"],
+                    "end": b["t"],
+                    "label": "Tracking restarted",
+                    "detail": "Track IDs were reset. Changes during the interruption are unknown.",
+                }
+            )
+            continue
         if a["objects"] is None or b["objects"] is None:
             continue
-        before, after = _tracks(a), _tracks(b)
+        unknown = set(a.get("unverified_ids", ())).union(b.get("unverified_ids", ()))
+        before, after = _tracks(a, unknown), _tracks(b, unknown)
         if before != after:
             details = []
             if before - after:
@@ -202,6 +244,9 @@ def _vision(path):
     for row in _rows(path):
         source = row["frame"]
         index = row["index"]
+        epoch = source.get("tracking_epoch")
+        if epoch is not None and (type(epoch) is not int or epoch < 0):
+            raise ValueError("Invalid tracking epoch")
         timestamp = source["time_ms"]
         span = source.get("span_ms")
         if type(index) is not int or index < 0 or not _number(timestamp):
@@ -216,6 +261,8 @@ def _vision(path):
             {
                 "t": timestamp - first,
                 "index": index,
+                "seq": row.get("seq"),
+                "tracking_epoch": epoch,
                 "span": span,
                 "objects": _objects(source.get("arrays")),
                 "continued": source.get("continued"),

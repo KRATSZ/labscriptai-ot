@@ -22,7 +22,9 @@ export function stateAt(data, t) {
   const missing =
     frame &&
     t > frame.t &&
-    (next ? next.t - frame.t >= 500 : t - frame.t > 100);
+    (next
+      ? next.t - frame.t >= 500 || frame.tracking_epoch !== next.tracking_epoch
+      : t - frame.t > 100);
   const f = frame && !missing ? frame : null;
   const near = closest(data.pressure, t);
   const p = near && Math.abs(near.t - t) <= 50 ? near : null;
@@ -49,6 +51,7 @@ export function snapshot(data, name, t) {
     clock_half_width_ms: data.stats?.clock_half_width_ms ?? null,
     pressure_units: "driver output",
     frame_index: s.frame?.index ?? null,
+    tracking_epoch: s.frame?.tracking_epoch ?? null,
     frame_time_ms: s.frame?.t ?? null,
     camera_span_ms: s.frame?.span ?? null,
     camera_times_ms: s.frame?.times ?? null,
@@ -66,6 +69,7 @@ export function snapshot(data, name, t) {
     lost: s.frame?.lost ?? null,
     inferred_objects: s.frame?.objects ?? null,
     continued_objects: s.frame?.continued ?? null,
+    unverified_track_ids: s.frame?.unverified_ids ?? [],
     physical_pose_verified: false,
     observation_only: true,
   };

@@ -35,7 +35,13 @@ test("only playback combines raw and continued tracks and only for that frame", 
     ...recording,
     frames: [
       { t: 0, objects: [{ id: 2 }] },
-      { t: 60, objects: [direct], continued: [held], lost: ["C3"] },
+      {
+        t: 60,
+        objects: [direct],
+        continued: [held],
+        lost: ["C3"],
+        unverified_ids: [12],
+      },
       { t: 120, objects: [direct], continued: [] },
     ],
     events: [],
@@ -45,6 +51,8 @@ test("only playback combines raw and continued tracks and only for that frame", 
   const s = snapshot(data, "example", 60);
   assert.deepEqual(s.inferred_objects, [direct]);
   assert.deepEqual(s.continued_objects, [held]);
+  assert.deepEqual(s.unverified_track_ids, [12]);
+  assert.deepEqual(snapshot(data, "example", 120).unverified_track_ids, []);
   assert.deepEqual(s.lost, ["C3"]);
   assert.equal(snapshot(data, "example", 0).continued_objects, null);
   assert.deepEqual(snapshot(data, "example", 120).continued_objects, []);
@@ -80,4 +88,18 @@ test("preserve concurrent gap, track and pressure landmarks in JSON", () => {
   const data = { ...recording, events };
   assert.deepEqual(snapshot(data, "test", 300).events, events);
   assert.equal(snapshot(data, "test", 400).events[0].label, "Frame gap");
+});
+
+test("never carry a displayed pose across a short stream restart", () => {
+  const data = {
+    ...recording,
+    frames: [
+      { index: 1, t: 0, tracking_epoch: 1, objects: [{ id: 10 }] },
+      { index: 2, t: 200, tracking_epoch: 2, objects: [{ id: 11 }] },
+    ],
+  };
+  assert.equal(snapshot(data, "clip", 0).tracking_epoch, 1);
+  assert.equal(snapshot(data, "clip", 100).frame_gap, true);
+  assert.equal(stateAt(data, 100).objects, null);
+  assert.equal(snapshot(data, "clip", 200).tracking_epoch, 2);
 });

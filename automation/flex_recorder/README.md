@@ -37,6 +37,8 @@ The export keeps direct detections (`inferred_objects`, including multi-view ang
 
 To reproduce a stationary regression, verify the initial grid inventory visually and select a recording with no handling. From this directory, run `FLEX_STATIC_SESSION=/path/to/session FLEX_STATIC_INFERRED=/path/to/INFERRED.jsonl python -m unittest test_timeline.TestStaticRecording`. It requires direct detections with the same IDs, slots and model names in every group. The test checks consistency only.
 
+Live camera recordings can restart tracking after a stream failure. The replay marks each restart, clears old poses and treats the new IDs separately. If a recording starts mid-track or skips a source packet, estimates without a recorded anchor are hidden and exported as `unverified_track_ids`. Direct detections and images remain available.
+
 ## Inspect and export
 
 Play, scrub, step with the arrow keys, zoom the pressure graph to two seconds or jump to events. Recorded intervals of at least 500 ms without camera updates are shown as gaps. The nearest pressure reading is available within 50 ms of the cursor. Its difference from the displayed top frame can be larger than the gap from that frame to its nearest read. Both differences use signed milliseconds. Clock bounds assume a stable offset and exclude sensor conversion and exposure delays.

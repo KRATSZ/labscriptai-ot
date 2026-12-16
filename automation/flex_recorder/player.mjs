@@ -272,6 +272,16 @@ function seek(t) {
       $("tags").textContent = s.gap
         ? "Gap · observations unavailable"
         : "No array identified at this time";
+    if (f?.unverified_ids?.length) {
+      if (!objects?.length) $("tags").replaceChildren();
+      $("tags").append(
+        node(
+          "span",
+          "Missing source frame · hidden " +
+            f.unverified_ids.map((id) => "#" + id).join(", "),
+        ),
+      );
+    }
     $("note").textContent = s.gap
       ? "Recording gap. Dynamic objects hidden."
       : "Fixed modules are references. Tracked objects are visual estimates. Drag to orbit and scroll to zoom.";

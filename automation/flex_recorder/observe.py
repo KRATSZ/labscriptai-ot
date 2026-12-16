@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -118,9 +119,11 @@ def compact_objects(objects):
     ]
 
 
-def observe_group(model, index, triple, offsets, images, maps):
+def _prepare_group(index, triple, offsets, images, maps, sizes):
     import cv2 as cv
 
+    if any(k not in images for k in VIEWS):
+        raise ValueError("Missing frame")
     tags = {k: triple[k][0] for k in VIEWS}
     if not all(type(t) is int and t >= 0 for t in tags.values()):
         raise ValueError("Missing or invalid camera tag")
@@ -132,14 +135,21 @@ def observe_group(model, index, triple, offsets, images, maps):
         raise ValueError("Unsynchronized camera tags")
     buffers = {}
     for key in VIEWS:
-        size = model.cams[key].size
+        size = sizes[key]
         raw = read_image(images[key], size)
         grid = (
             cv.remap(raw, *maps[key], cv.INTER_CUBIC)
             if maps
             else cv.resize(raw, size, interpolation=cv.INTER_CUBIC)
         )
-        buffers[key] = cv.imencode(".bmp", grid)[1]
+        ok, encoded = cv.imencode(".bmp", grid)
+        if not ok:
+            raise ValueError(f"Could not encode camera frame {images[key].name}")
+        buffers[key] = encoded
+    return index, tags, times, buffers
+
+
+def _observe_prepared(model, index, tags, times, buffers):
     observation = model.observe(times, buffers)
     if "top" not in observation["views"] or len(observation["views"]) < 2:
         raise ValueError("Not enough registered views for spatial estimates")
@@ -154,6 +164,14 @@ def observe_group(model, index, triple, offsets, images, maps):
     }
 
 
+def observe_group(model, index, triple, offsets, images, maps):
+    """Synchronous entry point for callers processing individual groups."""
+    sizes = {k: model.cams[k].size for k in VIEWS}
+    return _observe_prepared(
+        model, *_prepare_group(index, triple, offsets, images, maps, sizes)
+    )
+
+
 def infer(session, config, output, regions=None):
     import cv2 as cv
     from deck_live import from_config
@@ -163,42 +181,53 @@ def infer(session, config, output, regions=None):
     cv.setNumThreads(2)
     doc = json.loads((session / "paired.json").read_text(encoding="utf8"))
     frames = load(session)["frames"]
-    if not frames or not any(len(f["images"]) == 3 for f in frames):
+    first = next((f for f in frames if len(f["images"]) == len(VIEWS)), None)
+    if first is None:
         raise ValueError("No complete matched three-camera groups")
     model, profile, _ = from_config(config)
     try:
         if doc["offset"] != profile["offset_ms"] or set(model.anchors) != set(VIEWS):
             raise ValueError("Need matching offsets and all calibrated camera anchors")
+        sizes = {k: model.cams[k].size for k in VIEWS}
+
+        def paths(frame):
+            return {k: session / name for k, name in frame["images"].items()}
+
         maps = {}
+        if regions is not None:
+            images = paths(first)
+            for k in VIEWS:
+                read_image(images[k], sizes[k])
+            maps = registration(model, images, regions)
+
+        def prepare(frame):
+            index = frame["index"]
+            return _prepare_group(
+                index, doc["triples"][index], doc["offset"], paths(frame), maps, sizes
+            )
+
         errors = Counter()
         count = 0
         with TemporaryDirectory(dir=output.parent, prefix=".inference-") as tmp:
             staged = Path(tmp) / "observations.jsonl"
-            with staged.open("x", encoding="utf8") as out:
+            with (
+                staged.open("x", encoding="utf8") as out,
+                ThreadPoolExecutor(
+                    max_workers=1, thread_name_prefix="flex-images"
+                ) as pool,
+            ):
                 # A rejected group breaks visual continuity. A later pose must
                 # not refer across a gap in the published observations.
                 continuity = getattr(model, "continuity", None)
-                for f in frames:
-                    index = f["index"]
-                    images = {k: session / name for k, name in f["images"].items()}
-                    if len(images) != 3:
-                        errors["Missing frame"] += 1
-                        if continuity is not None:
-                            continuity.reset()
-                        continue
-                    if regions is not None and not maps:
-                        for k in VIEWS:
-                            read_image(images[k], model.cams[k].size)
-                        maps = registration(model, images, regions)
+                # Submit only one successor. All model calls, resets, errors and
+                # writes stay on this thread, in the original capture order.
+                pending = pool.submit(prepare, frames[0])
+                for i in range(len(frames)):
+                    current = pending
+                    if i + 1 < len(frames):
+                        pending = pool.submit(prepare, frames[i + 1])
                     try:
-                        row = observe_group(
-                            model,
-                            index,
-                            doc["triples"][index],
-                            doc["offset"],
-                            images,
-                            maps,
-                        )
+                        row = _observe_prepared(model, *current.result())
                     except (ValueError, cv.error, np.linalg.LinAlgError) as exc:
                         errors[str(exc)[:120]] += 1
                         if continuity is not None:

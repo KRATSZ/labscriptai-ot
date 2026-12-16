@@ -96,6 +96,65 @@ class TestTimeline(unittest.TestCase):
         self.assertEqual(frame["continued"], [held])
         self.assertEqual([e["t"] for e in result["events"]], [120])
 
+    def test_restart_is_not_a_move_and_breaks_continuity(self):
+        direct, held = self.tracks()
+        rows = [
+            {
+                "index": 0,
+                "frame": {"time_ms": 0, "arrays": [direct], "tracking_epoch": 1},
+            },
+            {
+                "index": 1,
+                "frame": {
+                    "time_ms": 60,
+                    "arrays": [dict(direct, id=25)],
+                    "tracking_epoch": 2,
+                },
+            },
+        ]
+        path = self.write("observations.jsonl", rows)
+        clip = load(path)
+        self.assertEqual([e["label"] for e in clip["events"]], ["Tracking restarted"])
+        rows[1]["frame"].update(arrays=[], continued=[held], views=["top", "front"])
+        self.write(path.name, rows)
+        with self.assertRaises(ValueError):
+            load(path)
+
+    def test_partial_clip_keeps_other_objects_without_inventing_transitions(self):
+        direct, held = self.tracks()
+        other = dict(direct, id=10, slot="C3")
+
+        def row(seq, t, item):
+            return {
+                "seq": seq,
+                "index": seq,
+                "frame": {
+                    "time_ms": t,
+                    "views": ["top", "front"],
+                    "arrays": [other] if item else [other, direct],
+                    "continued": [item] if item else [],
+                },
+            }
+
+        rows = [
+            row(2, 100, held),
+            row(3, 160, None),
+            row(5, 280, held),
+            row(6, 340, None),
+        ]
+        path = self.write("observations.jsonl", rows)
+        clip = load(path)
+        self.assertEqual(clip["events"], [])
+        for f in clip["frames"][::2]:
+            self.assertEqual(f["unverified_ids"], [9])
+            self.assertEqual([o["id"] for o in f["objects"]], [10])
+            self.assertEqual(f["continued"], [])
+        # Missing packets cannot excuse a contradicted anchor in a complete clip.
+        rows[2]["seq"] = 4
+        self.write(path.name, rows)
+        with self.assertRaises(ValueError):
+            load(path)
+
     def test_pressure_sidecar_requires_matching_age_identity_and_views(self):
         self.pressure()
         doc = self.paired()
