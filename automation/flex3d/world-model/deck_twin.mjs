@@ -2,36 +2,58 @@
 if(twin){
   const live=twin.mode==='live'
   document.body.className='twin'
-  document.title=document.querySelector('h1').textContent='Flex · 三维现场'
+  document.title=document.querySelector('h1').textContent='Flex digital twin'
   if(twin.pr&&twin.revision){
     const version=document.createElement('span')
-    version.textContent='　PR #'+twin.pr+' · '+twin.revision.slice(0,7)
-    version.style.cssText='font-size:16px;font-weight:600;color:var(--blue)'
+    version.textContent='PR #'+twin.pr+' · '+twin.revision.slice(0,7)
+    version.style.cssText='font-size:16px;font-weight:600;color:var(--blue);margin-left:12px;white-space:nowrap'
     document.querySelector('h1').append(version)
   }
-  $('source').textContent=live?'相机待机 · 点击连接后开始观测':frames[0]?.span_ms==null?('历史照片 · '+(frames[0]?.experiment||'未验证同步')):(frames[0]?.experiment||'现场采样回放 · 停留时间已缩短')
+  // Older recordings carry their original captions. Keep the frame data intact.
+  const captions=new Map([
+    ['遮挡与恢复复核 · 选帧展示，停留时间已缩短','Occlusion and recovery · Selected frames, pauses shortened'],
+    ['现场搬动回放 · 选帧展示，停留时间已缩短','Movement replay · Selected frames, pauses shortened'],
+    ['盲测实拍 · 原始判断，选帧回放','Blind test · Original predictions on selected frames'],
+    ['历史搬动 · 复用旧坐标，重新跟踪与匹配','Movement replay · New tracks using recorded coordinates'],
+    ['无型号复核 · 已关闭孔阵识别','Object review · Grid recognition off']
+  ])
+  const english=(value,fallback)=>value&&!/\p{Script=Han}/u.test(value)?value:fallback
+  const slotName=value=>english(value,'Between slots')
+  const experiment=frames[0]?.experiment
+  const caption=captions.get(experiment)||english(experiment,'')
+  $('source').textContent=live?'Cameras idle · Select Connect to start':frames[0]?.span_ms==null?
+    'Saved photos · '+(caption||'Timing unverified'):(caption||'Recorded frames · Pauses shortened')
   const aside=document.querySelector('aside')
-  aside.insertAdjacentHTML('afterbegin','<div id="photos"><button data-k="top">顶视</button><button data-k="side">右侧</button><button data-k="front">近景</button></div><div style="position:relative"><img hidden alt="同组相机原图" id="photo"><svg id="annotations" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></svg></div>')
+  aside.insertAdjacentHTML('afterbegin','<div id="photos"><button data-k="top">Top</button><button data-k="side">Right</button><button data-k="front">Close-up</button></div><div style="position:relative"><img hidden alt="Camera image from this frame" id="photo"><svg id="annotations" aria-hidden="true" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none"></svg></div>')
   $('tracks').insertAdjacentHTML('afterend','<div id="zones"></div>')
   const playbar=document.querySelector('.playback')
   playbar.hidden=live
-  playbar.insertAdjacentHTML('afterend','<div id="options"><label><input type="checkbox" id="depth" checked> 立体匹配点</label><label><input type="checkbox" id="rings" checked> 孔心估计</label><label>对照对象 <select id="target"><option value="">选择物件</option></select></label><label>外形 <select id="choose"><option value="">自动匹配</option></select></label></div>')
+  playbar.insertAdjacentHTML('afterend','<div id="options"><label><input type="checkbox" id="depth" checked> Point cloud</label><label><input type="checkbox" id="rings" checked> Well centers</label><label>Track <select id="target"><option value="">Select item</option></select></label><label>Model <select id="choose"><option value="">Auto-match</option></select></label></div>')
   const notes=document.querySelectorAll('main>p')
-  notes[0].textContent='蓝色点为多视角测得的变化区域，编号只供短时跟踪。金色为孔心估计。表中“待核”可能是移动或遮挡，“—”表示未确认。坐标以毫米计。'
-  notes[1].textContent='拖动旋转，滚轮缩放。机身和固定模块用原模型作参照。孔阵可选原尺寸模型比对，型号与底面高度待核。'
+  notes[0].textContent='Blue dots show measured changes. Gold dots mark estimated well centers. IDs track objects briefly. “Check” may indicate motion or occlusion. A dash means unconfirmed.'
   const catalog=twin.catalog||{}
-  const shortName=spec=>spec.label.length>12&&spec.volume?spec.volume+' µL 架':spec.label
+  // Display aliases only. Matching and confirmation always use the catalog key.
+  const partLabels={magneticBlockV1:'Magnetic block',insert6:'24-well aluminum block'}
+  const modelLabel=name=>{
+    const spec=catalog[name]
+    return english(spec?.label,partLabels[spec?.part]||english(name,'Unlabeled model').replaceAll('_',' '))
+  }
+  const shortName=name=>{
+    const spec=catalog[name],label=modelLabel(name)
+    if(spec.part==='insert6')return '24-well block'
+    return label.length>12&&spec.volume?spec.volume+' µL rack':label
+  }
   const chosen=new Map()
   const selected=()=>current?.arrays?.find(g=>String(g.id)===$('target').value)
-  $('options').insertAdjacentHTML('beforeend','<button id="confirm" disabled>确认并登记</button><span id="result" role="status"></span>')
+  $('options').insertAdjacentHTML('beforeend','<button id="confirm" disabled>Confirm model</button><span id="result" role="status"></span>')
   $('confirm').hidden=!live
   function options(){
     const g=selected()
-    $('choose').replaceChildren(new Option('自动匹配',''))
+    $('choose').replaceChildren(new Option('Auto-match',''))
     $('choose').disabled=!g
     if(g)for(const [name,spec] of Object.entries(catalog)){
       if(spec.cols===g.cols&&Math.abs(spec.size[2]+spec.support_mm-g.center[2])<=7)
-        $('choose').add(new Option(spec.label,name))
+        $('choose').add(new Option(modelLabel(name),name))
     }
     $('choose').value=chosen.get($('target').value)||''
     $('confirm').disabled=!g||!$('choose').value
@@ -43,9 +65,9 @@ if(twin){
       const resp=await fetch('/confirm',{method:'POST',headers:{'X-View':'local'},body:JSON.stringify({id:g.id,model,stamp:current.time_ms})})
       if(!resp.ok)throw Error()
       chosen.delete(String(g.id))
-      $('result').textContent='已登记 '+catalog[model].label+' · 仅确认当前跟踪对象'
+      $('result').textContent='Saved '+modelLabel(model)+' for the current track only.'
       options()
-    }catch{$('result').textContent='物件或画面已变化，请重新核对'}
+    }catch{$('result').textContent='Could not save. Check the current object and try again.'}
   }
   const lid=view.geoms.find(g=>g.body_name==='mod1_detail_lid')
   if(lid){
@@ -171,7 +193,7 @@ if(twin){
     return obj
   }
   let flat,bin,shaker
-  const fixedNames={A1:'热循环',B1:'热循环',C1:'温控',D1:'热振荡',A3:'垃圾箱'}
+  const fixedNames={A1:'Thermal cycler',B1:'Thermal cycler',C1:'Temp. module',D1:'Heater-shaker',A3:'Trash bin'}
   if(inventory?.trash&&inventory.heaterShakerModuleV1&&inventory.flat){
     bin=attach(part('trash'),[321.75,325,0],false)
     shaker=attach(part('heaterShakerModuleV1'),[64,43,18.95-68.275],false)
@@ -182,10 +204,10 @@ if(twin){
     flat.visible=false
     $('depth').checked=false
     $('rings').checked=false
-    $('choose').options[0].textContent='自动匹配'
-    notes[0].textContent='蓝点为实测表面。虚线框仅有顶视轮廓。遮挡后重现的编号是推测，固定模块按已知布局显示。'
+    $('choose').options[0].textContent='Auto-match'
+    notes[0].textContent='A numbered dot shows an estimated 3D position. A dashed line shows one camera’s sightline with no depth. IDs after occlusion are estimates. Fixed modules follow the known layout.'
   }
-  notes[1].textContent='拖动旋转，滚轮缩放。型号由物品库推断，架高可来自定义。手选仅作对照，≈ 表示按定义近似绘制。'
+  notes[1].textContent='Drag to rotate and scroll or pinch to zoom. Model matches are estimates. Rack heights may come from the catalog. Manual choices preview a model. ≈ marks approximate geometry.'
   const prototypes=new Map()
   function geometry(spec){
     if(spec.part)return part(spec.part)
@@ -256,9 +278,63 @@ if(twin){
     obj.geometry.setAttribute('position',new THREE.Float32BufferAttribute(p.flatMap(metric),3))
     obj.visible=p.length>0
   }
+  // A sprite labels a measured position. A single view supplies only a
+  // line of sight, never a 3D mesh, slot assignment or guessed height.
+  const markers=new Map()
+  // WebGL caps line widths at one pixel on some devices. Render the
+  // dashed guide as screen-sized dots, outside the measured point cloud.
+  const rays=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({
+    color:0x145cdb,size:3.5,sizeAttenuation:false,toneMapped:false,
+    depthTest:false,depthWrite:false,transparent:true
+  }))
+  rays.layers.set(1)
+  rays.renderOrder=6
+  scene.add(rays)
+  function mark(id,center){
+    if(!markers.has(id)){
+      const tag=document.createElement('canvas')
+      tag.width=208;tag.height=204
+      const ctx=tag.getContext('2d')
+      ctx.fillStyle='#095bda';ctx.strokeStyle='#fff';ctx.lineWidth=5
+      ctx.beginPath();ctx.roundRect(5,5,198,68,16);ctx.fill();ctx.stroke()
+      ctx.beginPath();ctx.arc(104,102,20,0,2*Math.PI);ctx.fill();ctx.stroke()
+      ctx.font='bold 42px Arial';ctx.textAlign='center';ctx.fillStyle='#fff'
+      ctx.fillText('#'+id,104,54,180)
+      const map=new THREE.CanvasTexture(tag)
+      map.colorSpace=THREE.SRGBColorSpace
+      const marker=new THREE.Sprite(new THREE.SpriteMaterial({
+        map,depthTest:false,depthWrite:false,sizeAttenuation:false,toneMapped:false
+      }))
+      marker.layers.set(1)
+      marker.renderOrder=9
+      marker.scale.setScalar(.078)
+      scene.add(marker)
+      markers.set(id,marker)
+    }
+    markers.get(id).position.set(...metric(center))
+  }
+  function updateMarkers(wide,surfaces){
+    const lines=[],ids=new Set()
+    for(const g of [...wide,...surfaces]){
+      if(g.center){
+        ids.add(g.id)
+        mark(g.id,g.center)
+      }else if(g.ray){
+        const [eye,d]=g.ray
+        for(let t=0;t<2000;t++)if(t%26<15)lines.push(eye.map((x,i)=>x+t*d[i]))
+      }
+    }
+    for(const [id,obj] of markers)if(!ids.has(id)){
+      scene.remove(obj)
+      obj.material.map.dispose()
+      obj.material.dispose()
+      markers.delete(id)
+    }
+    points(rays,lines)
+  }
   let current=null,k='top',lastPose=null
   const stage=$('stage')
-  stage.insertAdjacentHTML('beforeend','<img id="overlay" hidden alt="畸变校正后的同帧相机图"><div id="blend" hidden><span>三维</span><input id="alpha" aria-label="实拍占比" type="range" min="0" max="100" value="50"><span>实拍</span></div>')
+  stage.insertAdjacentHTML('beforeend','<img id="overlay" hidden alt="Undistorted camera image from this frame"><div id="blend" hidden><span>3D</span><input id="alpha" aria-label="Camera opacity" type="range" min="0" max="100" value="50"><span>Camera</span></div>')
   const optical=new THREE.PerspectiveCamera()
   function calibrated(){
     const {eye,R,f,px,py,width,height}=twin.comparison[k]
@@ -285,7 +361,7 @@ if(twin){
     $('blend').hidden=$('overlay').hidden=true
   }
   if(twin.comparison){
-    $('iso').insertAdjacentHTML('beforebegin','<button id="match">对齐核对</button>')
+    $('iso').insertAdjacentHTML('beforebegin','<button id="match">Compare</button>')
     $('match').onclick=()=>{
       angle('top')
       $('iso').setAttribute('aria-pressed','false')
@@ -300,7 +376,7 @@ if(twin){
   function annotatePhoto(){
     const svg=$('annotations'),photo=$('photo')
     svg.replaceChildren()
-    if(k!=='top'||photo.hidden||!current?.boxes?.length||!photo.naturalWidth)return
+    if(photo.hidden||!current||!photo.naturalWidth)return
     const width=photo.naturalWidth,height=photo.naturalHeight
     svg.setAttribute('viewBox','0 0 '+width+' '+height)
     function add(tag,attrs){
@@ -309,7 +385,11 @@ if(twin){
       svg.append(el)
       return el
     }
-    for(const {box,id,depth} of current.boxes){
+    const boxes=k==='top'?[...(current.boxes||[])]:[]
+    for(const g of current.wide||[]){
+      if(g.boxes[k])boxes.push({box:g.boxes[k],id:g.id,depth:!!g.center})
+    }
+    for(const {box,id,depth} of boxes){
       const [x,y,u,v]=box.map((a,i)=>a*(i%2?height:width))
       const fill=depth?'#145cdb':'#334155'
       add('rect',{x,y,width:u-x,height:v-y,fill:'none',stroke:'#fff','stroke-width':5,rx:3,'stroke-dasharray':depth?'none':'9 6'})
@@ -367,7 +447,7 @@ if(twin){
     image()
     if(i!=null){
       $('slider').value=i
-      $('time').textContent=(f.span_ms==null?'':((f.time_ms-frames[0].time_ms)/1000).toFixed(1)+' 秒 · ')+(i+1)+' / '+frames.length
+      $('time').textContent=(f.span_ms==null?'':((f.time_ms-frames[0].time_ms)/1000).toFixed(1)+' s · ')+(i+1)+' / '+frames.length
     }
     const pose=f?.board,grids=f?.arrays||[]
     const labels=new Map()
@@ -387,7 +467,7 @@ if(twin){
       const name=preview||g.model
       if(name&&Object.hasOwn(catalog,name)){
         const spec=catalog[name]
-        labels.set(g,(preview?'对照 ':g.status==='confirmed'?'确认 ':'')+shortName(spec)+(spec.wells&&spec.body==null?' ≈':''))
+        labels.set(g,(preview?'Preview ':g.status==='confirmed'?'Confirmed ':'')+shortName(name)+(spec.wells&&spec.body==null?' ≈':''))
       }
     }
     board.visible=!!pose
@@ -400,15 +480,17 @@ if(twin){
     points(corners,pose?.points||[])
     points(cloud,$('depth').checked?f?.points_mm||[]:[])
     const surfaces=f?.surfaces||[]
-    points(patches,surfaces.flatMap(g=>g.points_mm||[]))
+    const wide=f?.wide||[]
+    updateMarkers(wide,surfaces.filter(g=>!g.provisional&&g.fill>=.75))
+    points(patches,[...surfaces,...wide].flatMap(g=>g.points_mm||[]))
     const centers=[],edgePoints=[],visible=new Set()
     const ids=grids.map(g=>String(g.id))
     const signature=grids.map(g=>[g.id,g.slot,g.cols,Math.round(g.center[2])].join('/')).join(',')
     const previous=$('target').value
     if(signature!==$('target').dataset.ids){
       $('target').dataset.ids=signature
-      $('target').replaceChildren(new Option('选择物件',''))
-      for(const g of grids)$('target').add(new Option(g.slot+' · #'+g.id,String(g.id)))
+      $('target').replaceChildren(new Option('Select item',''))
+      for(const g of grids)$('target').add(new Option(slotName(g.slot)+' · #'+g.id,String(g.id)))
       $('target').value=ids.includes(previous)?previous:''
       for(const id of chosen.keys())if(!ids.includes(id))chosen.delete(id)
       options()
@@ -432,32 +514,37 @@ if(twin){
     cadPose=JSON.stringify([...active].map(([key,obj])=>[key,...obj.position.toArray(),obj.rotation.z]))
     points(contours,edgePoints)
     points(holes,centers)
-    $('count').textContent=f?(f.points_mm.length+' 个匹配点'):''
-    $('sync').textContent=f?(f.span_ms==null?'历史照片 · 未测同步差':'帧差 '+f.span_ms.toFixed(1)+' ms')+(f.hz?'　'+f.hz.toFixed(1)+' 组/秒':''):''
-    $('tracks').textContent=pose?pose.slot+' 标定板 · '+pose.views+' 路定位':Object.keys(catalog).length?(f?'模型 '+labels.size+' 件 · 待认 '+(grids.length-labels.size)+' 件 · 未命名表面 '+surfaces.length+' 处':'等待相机观测'):'标定板未定位'
-    $('events').textContent=pose?'X '+pose.center[0].toFixed(1)+'　Y '+pose.center[1].toFixed(1)+'　Z '+pose.center[2].toFixed(1)+'　'+pose.yaw.toFixed(1)+'°':''
+    $('count').textContent=f?f.points_mm.length.toLocaleString('en')+' points':''
+    $('sync').textContent=f?(f.span_ms==null?'Saved photos · Timing unverified':'Time spread '+f.span_ms.toFixed(1)+' ms')+(f.hz?' · '+f.hz.toFixed(1)+' sets/s':''):''
+    $('tracks').textContent=pose?slotName(pose.slot)+' · Calibration board · '+pose.views+' views':
+      Object.keys(catalog).length?(f?'Models '+labels.size+' · Unmatched grids '+(grids.length-labels.size)+' · Surfaces '+surfaces.length:'Waiting for camera data'):'Calibration board not located'
+    $('events').textContent=pose?'X '+pose.center[0].toFixed(1)+' · Y '+pose.center[1].toFixed(1)+' · Z '+pose.center[2].toFixed(1)+' mm · '+pose.yaw.toFixed(1)+'°':''
     for(const [idx,name] of slots.entries()){
       const g=grids.find(h=>h.slot===name),change=f?.changes?.[name]
       const surface=f?.surfaces?.find(g=>g.slot===name)
       const outline=f?.outlines?.find(h=>h.slot===name)
       const region=f?.regions?.find(h=>h.slot===name)
-      const obs=pose?.slot===name?'标定板':g?(labels.get(g)||'待认')+' #'+g.id:surface?(surface.provisional?'候选':'待认')+' #'+surface.id:outline?'顶视 #'+outline.id:region?'两路待核':f?.lost?.includes(name)?'不可见':null
-      cells[idx].textContent=name+' '+(obs||({added:'新增?',cleared:'恢复空位',changed:'变化',restored:'恢复',uncertain:'待核'})[change]||(bin&&fixedNames[name])||'—')
+      const obs=pose?.slot===name?'Calibration board':g?(labels.get(g)||'Unknown')+' #'+g.id:surface?(surface.provisional?'Possible':'Unknown')+' #'+surface.id:outline?'Top only #'+outline.id:region?'Check views':f?.lost?.includes(name)?'Out of view':null
+      const status=obs||({added:'Added?',cleared:'Empty again',changed:'Changed',restored:'Restored',uncertain:'Check'})[change]||(bin&&fixedNames[name])||'—'
+      const slot=document.createElement('strong')
+      slot.textContent=name
+      cells[idx].replaceChildren(slot,' '+status)
       cells[idx].className=surface||outline||region||g&&!labels.has(g)?'check':g||pose?.slot===name?'found':change?'check':''
-      cells[idx].title=region?'两路画面细节持续变化，深度未知':outline?'仅顶视可见，未测得新深度':surface?'可见表面估计位置 '+surface.center.map(v=>v.toFixed(1)).join(', ')+' mm':g?(catalog[g.model]?.label||'待认')+' · 支持 '+g.supported+' 个孔心，'+(g.height_source==='definition'?'模型顶面 ':'表面约 ')+g.center.join(', ')+' mm，长轴 '+g.yaw+'°':''
+      cells[idx].title=region?'Changes persist in two views. Depth unknown.':outline?'Top view only. No new depth measurement.':surface?'Estimated visible surface at '+surface.center.map(v=>v.toFixed(1)).join(', ')+' mm':g?(catalog[g.model]?modelLabel(g.model):'Unknown')+' · '+g.supported+' supported centers · '+(g.height_source==='definition'?'Model top at ':'Estimated surface at ')+g.center.join(', ')+' mm · Long axis '+g.yaw+'°':''
     }
-    $('warn').textContent=f?(inventory?'位置为视觉估计 · 右侧第 3 列视野有限':visible.size?'原模型比对中 · 型号未确认':'空间初算 · 全台精度待复核'):''
-    if(f?.views?.length===3)$('warn').textContent='三路定位 · 右侧对第三列覆盖有限'
-    if(f?.views?.length===2)$('warn').textContent='双路定位 · '+(f.views.includes('side')?'近景':'右侧')+'未参与 · 不判移除'
+    $('warn').textContent=f?(inventory?'Estimated positions · Limited view of column 3':visible.size?'Model preview · Identity unverified':'Preliminary positions · Accuracy unverified'):''
+    if(f?.views?.length===3)$('warn').textContent='Three views · Right camera sees only part of column 3'
+    if(f?.views?.length===2)$('warn').textContent='Two views · '+(f.views.includes('side')?'Close-up':'Right')+' camera excluded · Removal unverified'
     const updates=[
-      ...surfaces.map(g=>g.slot+' #'+g.id+' · '+g.supported+' 个实测点'),
-      ...(f?.tracking||[]).filter(g=>g.state==='missing').map(g=>'#'+g.id+' 暂不可见 · 上次在 '+g.last_slot),
-      ...(f?.tracking||[]).filter(g=>g.state==='recovered').map(g=>'#'+g.id+' 恢复定位'),
-      ...(f?.outlines||[]).map(g=>g.slot+' #'+g.id+' · 仅顶视可见'),
-      ...(f?.regions||[]).map(g=>g.slot+' · 两路画面变化，深度未知'),
-      ...[...grids,...surfaces].filter(g=>g.possible_return).map(g=>'可能是 #'+g.id+' 再次出现')
+      ...wide.map(g=>'#'+g.id+(g.center?' · Stereo estimate (mm) · '+g.center.map((v,i)=>'XYZ'[i]+' '+Math.round(v)).join('  '):' · One view · Dashed sightline, depth unknown')),
+      ...surfaces.map(g=>slotName(g.slot)+' #'+g.id+' · '+g.supported+' measured points'),
+      ...(f?.tracking||[]).filter(g=>g.state==='missing').map(g=>'#'+g.id+' out of view · Last seen at '+slotName(g.last_slot)),
+      ...(f?.tracking||[]).filter(g=>g.state==='recovered').map(g=>'#'+g.id+' located again'),
+      ...(f?.outlines||[]).map(g=>slotName(g.slot)+' #'+g.id+' · Top view only'),
+      ...(f?.regions||[]).map(g=>slotName(g.slot)+' · Change in two views, depth unknown'),
+      ...[...grids,...surfaces].filter(g=>g.possible_return).map(g=>'Possible return of #'+g.id)
     ]
-    if(updates.length)$('events').textContent+=updates.join('　')
+    if(updates.length)$('events').textContent+=($('events').textContent?' · ':'')+updates.join(' · ')
     // Keep refreshing the real images and telemetry. A stationary CAD scene
     // needs a new GPU draw only when a pose, selection or overlay changes.
     if(suspend && lastPose!==null){
@@ -467,7 +554,7 @@ if(twin){
     }
     clearTimeout(pendingClear)
     const stamp=live&&bin&&!pose&&labels.size===grids.length&&!$('depth').checked&&!$('rings').checked
-      ? JSON.stringify([bin.visible,flat.visible,[...chosen],cadPose])
+      ? JSON.stringify([bin.visible,flat.visible,[...chosen],cadPose,wide])
       : null
     // Re-draw moving observations immediately. Ignore sub-grid jitter on
     // stationary patches for a short interval. Orbit always uses fresh points.
@@ -488,7 +575,7 @@ if(twin){
   options()
   for(const id of ['depth','rings'])$(id).onchange=()=>twinShow(current)
   if(live){
-    document.querySelector('nav').insertAdjacentHTML('afterbegin','<button id="run">连接相机</button>')
+    document.querySelector('nav').insertAdjacentHTML('afterbegin','<button id="run">Connect</button>')
     let running=false,epoch=0,seq=-1,received=0
     function clear(message){
       if(current)twinShow(null,undefined,running)
@@ -509,20 +596,20 @@ if(twin){
           if(age<500){
             received=performance.now()-age
             twinShow(data.frame)
-            $('source').textContent='实时观测 · 本机处理 '+data.frame.compute_ms+' ms · 仅供观察'
-          }else clear('数据已过期，等待同步')
+            $('source').textContent='Live · Processing '+data.frame.compute_ms+' ms · View only'
+          }else clear('Stale frame. Waiting for synchronized images…')
         }
-      }catch(e){if(id===epoch)clear('连接中断，正在重试')}
+      }catch(e){if(id===epoch)clear('Connection lost. Retrying…')}
       if(id===epoch)setTimeout(()=>update(id),current?12:150)
     }
     function toggle(){
       running=!running
       $('run').setAttribute('aria-pressed',String(running))
-      $('run').textContent=running?'停止观测':'连接相机'
+      $('run').textContent=running?'Stop':'Connect'
       seq=-1
       epoch++
       if(running)update(epoch)
-      else clear('观测已停止 · 无其他页面使用时相机稍后释放')
+      else clear('Stopped · Cameras will disconnect when no other viewer is active.')
     }
     $('run').onclick=toggle
     // A slow GPU can deliver the watchdog just ahead of the response.
@@ -531,10 +618,10 @@ if(twin){
     setInterval(()=>{
       if(!current)return
       const age=performance.now()-received
-      if(age>620)clear('未收到新帧，已隐藏观测')
+      if(age>620)clear('No new frame · Observations hidden')
       else if(age>500){
-        $('source').textContent='等待更新 · 显示上一帧'
-        $('tracks').textContent='上一帧位置 · 待更新'
+        $('source').textContent='Waiting for update · Showing last frame'
+        $('tracks').textContent='Last known positions'
       }
     },60)
     document.addEventListener('visibilitychange',()=>{if(document.hidden&&running)toggle()})

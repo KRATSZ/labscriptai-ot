@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Flex · 三维位置复核</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flex 3D review</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:light;--blue:#165dce;--ink:#182331;--muted:#49596d;--line:#d5dde7;--soft:#edf4ff}
 body{background:#f5f7fa;color:var(--ink);font:18px/1.55 system-ui;margin:0}
+header>div{min-width:0;flex:1 1 320px}header nav{max-width:100%}#source{overflow-wrap:anywhere}
 main{max-width:1550px;margin:auto;padding:clamp(14px,2.4vw,38px)}header,nav,.row{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
 header,.row{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:20px}header{margin-bottom:22px}
 b,output{font-variant-numeric:tabular-nums;color:var(--blue)}
@@ -18,7 +19,7 @@ section{display:grid;grid-template-columns:minmax(0,1fr) minmax(305px,27%);borde
 #stage{height:clamp(420px,62vh,840px);touch-action:none;min-width:0;background:#e8ecf1}
 canvas{width:100%;height:100%;display:block}aside{padding:22px;background:#fff}
 p,footer{color:var(--muted);font-size:17px}article{padding:14px 0;border-bottom:1px solid var(--line)}
-button{font:inherit;color:inherit;padding:7px 16px;border:1px solid #bdc9d8;border-radius:10px;background:#fff;cursor:pointer}
+button{font:inherit;color:inherit;min-height:42px;padding:7px 16px;border:1px solid #bdc9d8;border-radius:10px;background:#fff;cursor:pointer}
 button:hover,button[aria-pressed=true]{background:var(--soft);border-color:#83acf0;color:#114da9}
 button[aria-pressed=true]{font-weight:650}
 button:disabled,select:disabled{background:#eef1f5;color:#667485;border-color:var(--line);cursor:default;opacity:1}
@@ -27,46 +28,61 @@ button:disabled,select:disabled{background:#eef1f5;color:#667485;border-color:va
 footer{margin-top:20px;font-size:15px}#warn,#events{margin-top:14px}
 @media(max-width:850px){section{grid-template-columns:1fr}#stage{height:50vh}aside{padding:16px}h1{font-size:23px}}
 [hidden]{display:none!important}
-.twin section{grid-template-columns:minmax(0,1fr) minmax(335px,30%)}
+.twin section{grid-template-columns:minmax(0,1fr) minmax(380px,32%)}
 .twin aside{padding:16px 18px;min-width:0}.twin #stage{height:auto;min-height:clamp(540px,65vh,810px);position:relative}
 .twin #stage canvas{position:absolute;inset:0}.twin #source{font-size:17px}
-.twin button{padding:5px 12px}.twin #tracks{font-variant-numeric:tabular-nums}
+.twin button{padding:5px 12px}.twin #tracks{font-size:16px;font-variant-numeric:tabular-nums;text-wrap:balance}
 .twin #warn,.twin #events{margin:5px 0;font-size:16px}
 #photo{display:block;width:100%;height:clamp(165px,24vh,320px);object-fit:contain;background:#edf0f4;border-radius:8px;margin:8px 0}
-#photos{display:flex;gap:6px}#photos button{flex:1;font-size:16px}
+#photos{display:flex;gap:6px}#photos button{flex:1;min-width:0;font-size:16px;padding:5px 4px}
 #run{background:var(--blue);border-color:var(--blue);font-weight:650;color:white;margin-right:6px}
 #run:hover,#play:hover{background:#104da9}
 #run[aria-pressed=true]::before{content:"";display:inline-block;width:10px;height:10px;background:white;border-radius:2px;margin-right:8px;vertical-align:2px}
 #zones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:10px 0}
-#zones span{font-size:16px;display:grid;place-items:center;text-align:center;line-height:1.35;padding:6px 2px;min-width:0;overflow-wrap:anywhere;text-wrap:balance;background:#eff2f5;border-radius:6px;color:#455365}
+#zones span{font-size:16px;display:flex;flex-direction:column;justify-content:flex-start;align-items:center;text-align:center;line-height:1.3;padding:6px 3px;min-width:0;overflow-wrap:anywhere;text-wrap:balance;background:#eff2f5;border-radius:6px;color:#455365}
+#zones strong{font-size:15px;letter-spacing:.04em;font-variant-numeric:tabular-nums;margin-bottom:2px}
 #zones .found{color:#104ba5;background:#e3efff;font-weight:600}
 #zones .check{color:#29394d;background:#fff;box-shadow:inset 0 0 0 1px #a9b9cc}
 #options{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:14px 0}
 #options input{min-width:0;width:18px;height:18px;vertical-align:middle}
-#options select{max-width:min(380px,79vw);font:inherit;background:#fff;color:inherit;border:1px solid #bdc9d8;border-radius:6px;padding:4px}
+#options label{min-width:0;max-width:100%}#result{overflow-wrap:anywhere}#options select{min-height:42px;max-width:min(380px,79vw);font:inherit;background:#fff;color:inherit;border:1px solid #bdc9d8;border-radius:6px;padding:4px}
 .twin footer{font-size:14px}.twin #count{font-size:16px}
-@media(max-width:900px){.twin section{grid-template-columns:1fr}.twin #stage{min-height:48vh}.twin #photo{height:220px}#stage+aside{border-left:0;border-top:1px solid var(--line)}}
+@media(max-width:1080px){.twin section{grid-template-columns:1fr}.twin #stage{min-height:min(65vw,56vh)}.twin #photo{height:220px}#stage+aside{border-left:0;border-top:1px solid var(--line)}}
 #overlay{position:absolute;inset:0;object-fit:contain;width:100%;height:100%;pointer-events:none}
 #blend{position:absolute;left:4%;bottom:12px;width:92%;display:flex;gap:12px;background:#fffffff2;border:1px solid var(--line);align-items:center;color:var(--ink);padding:8px 16px;border-radius:12px}
-#blend input{width:auto}#blend span{white-space:nowrap}
+#blend input{min-width:0;width:auto}#blend span{white-space:nowrap}
 @media(max-width:540px){
   nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:6px}
+  nav button{padding:7px 3px;font-size:16px}
   .twin nav button{padding:7px 4px;font-size:17px}
   #run,#match{grid-column:span 2;margin:0}
+  #match:first-child{grid-column:1/-1}
+  .twin h1 span{display:block;margin-left:0!important}
+  .playback{gap:10px}.playback output{font-size:16px;text-align:right}.playback input{min-width:60px}
+  #blend{gap:8px;padding:7px 10px;font-size:16px}
   .twin aside{padding:12px}
   #zones span{font-size:16px}
-  #options{gap:10px}
-  #options select{max-width:64vw}
+  #options{gap:10px 14px;font-size:16px}
+  #options label:has(select){display:grid;grid-template-columns:60px minmax(0,1fr);width:100%;gap:6px;align-items:center}
+  #options select{width:100%;max-width:100%;min-width:0}
+  #confirm{width:100%}#options input{margin:0 2px}
+  header{gap:10px;margin-bottom:14px}
+  .twin #stage{min-height:clamp(218px,71vw,48vh)}
+}
+@media(max-width:374px){
+  .twin aside{padding:9px}#zones span,#zones strong{font-size:15px}
+  #photos button{font-size:15px}
+  .playback output{width:100%}
 }
 </style>
 <script type="importmap">__IMPORTS__</script></head>
-<body><main><header><div><h1>Flex · 三维位置复核</h1><div id="source"></div></div>
-<nav><button id="iso" aria-pressed="true">台面</button><button id="top">俯视</button><button id="side">侧视</button><button id="whole">整机</button></nav></header>
-<section><div id="stage"></div><aside><div class="row"><h2>当前观测</h2><b id="count"></b></div>
+<body><main><header><div><h1>Flex 3D review</h1><div id="source"></div></div>
+<nav><button id="iso" aria-pressed="true">Deck</button><button id="top">Top</button><button id="side">Side</button><button id="whole">Robot</button></nav></header>
+<section><div id="stage"></div><aside><div class="row"><h2>Observations</h2><b id="count"></b></div>
 <p id="sync"></p><div id="tracks"></div><div id="events"></div><div id="warn"></div></aside></section>
-<div class="row playback"><button id="play">播放</button><input aria-label="逐帧查看" id="slider" type="range" min="0" value="0"><output id="time"></output></div>
-<p>拖动旋转，滚轮缩放。位置为物体底面中心相对台面原点的毫米数。长轴方向每 180° 等价。类别由外形推断，编号仅代表跟踪轨迹。</p>
-<p>机身与机构仅作参考。失去观测时隐藏几何，三路都重新看见空背景后才确认移除。青色点为多视角匹配的候选点。</p>
+<div class="row playback"><button id="play">Play</button><input aria-label="Replay frame" id="slider" type="range" min="0" value="0"><output id="time"></output></div>
+<p>Drag to rotate and scroll or pinch to zoom. Coordinates refer to the center of the base in millimeters from the deck origin. The long axis repeats every 180°. Shape suggests the type. Each ID follows a track.</p>
+<p>The chassis and mechanisms are reference models. Objects disappear from view when tracking is lost. Removal requires all three cameras to see the empty background again. Blue dots show candidate matches across views.</p>
 <footer>Gao, Yuan et al. “Autonomous Liquid-handling Robotics Scripting for Accessible and Responsible Protein Engineering.” bioRxiv, 2025. DOI 10.1101/2025.09.30.679666</footer>
 </main>
 <script type="application/json" id="payload">__PAYLOAD__</script>
@@ -75,7 +91,7 @@ import * as THREE from 'three'
 import {createWorldScene} from 'flex/scene'
 const $=id=>document.getElementById(id)
 const {view,assets,templates,bodies,offset,frames,synthetic,twin}=JSON.parse($('payload').textContent)
-$('source').textContent=synthetic?'合成三路测试 · 非现场数据':'三路录像复核 · 非实时'
+$('source').textContent=synthetic?'Synthetic test · Three cameras':'Recorded footage · Three cameras'
 for(const spec of Object.values(twin?.catalog||{})){
   if(spec.swatch&&spec.body!=null)for(const g of view.geoms){
     if(g.body===spec.body&&g.tex==null&&g.rgba[3]===1)g.rgba=[...spec.swatch,1]
@@ -91,7 +107,16 @@ let overrideCamera=null
 let draw=(viewpoint)=>renderer.render(scene,viewpoint)
 const render=()=>draw(overrideCamera?.()||camera)
 controls.addEventListener('change',render)
-new ResizeObserver(()=>{resize();render()}).observe($('stage'))
+function fitWidth(){
+  // Include the areas beyond the left and right edges on narrow screens.
+  camera.fov=Math.max(36,2*THREE.MathUtils.radToDeg(Math.atan(.51/Math.max(.5,camera.aspect))))
+  camera.updateProjectionMatrix()
+}
+new ResizeObserver(()=>{
+  resize()
+  if(twin&&['iso','top'].some(id=>$(id).getAttribute('aria-pressed')==='true'))fitWidth()
+  render()
+}).observe($('stage'))
 const holders=new Map(scene.children.filter(o=>o.userData.bodyId!=null).map(o=>[o.userData.bodyId,o]))
 for(const id of bodies)holders.get(id).visible=false
 for(const name of ['planned-route','planned-route-pulse'])scene.getObjectByName(name).visible=false
@@ -100,9 +125,11 @@ function angle(name){
   for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-pressed',String(name===b.id))
   setView(name==='whole'?'overview':'top')
   if(name!=='whole'){
-    camera.position.set(...{iso:twin?[.14,-.29,.84]:[.44,-.72,.73],top:[.023,.125,twin ? .94 : 1.27],side:[1.20,.11,.29]}[name])
-    controls.target.set(.023,.127,.025)
-    camera.fov=32
+    camera.position.set(...{iso:twin?[.03,-.37,.83]:[.44,-.72,.73],top:[twin?-.065:.023,.125,twin ? .99 : 1.27],side:[1.20,.11,.29]}[name])
+    const wide=twin&&name!=='side'
+    controls.target.set(wide?-.065:.023,.127,.025)
+    if(wide)fitWidth()
+    else camera.fov=32
     camera.updateProjectionMatrix()
   }
   if(twin)for(const g of view.geoms)if(/^(bridge|carriage|pipette|gripper|door|window)/.test(g.body_name))holders.get(g.body).visible=name==='whole'
@@ -114,13 +141,13 @@ angle('iso')
 const cloud=new THREE.Points(new THREE.BufferGeometry(),new THREE.PointsMaterial({color:0x2977ea,size:.003}))
 scene.add(cloud)
 const active=new Map()
-const labels={plate:'孔板',tip_rack:'枪头架',reservoir:'储液槽',labware:'耗材'}
+const labels={plate:'Well plate',tip_rack:'Tip rack',reservoir:'Reservoir',labware:'Labware'}
 function show(i){
   const f=frames[i]
   if(twin)return twinShow(f,i)
   $('slider').value=i
-  $('time').textContent=((f.time_ms-frames[0].time_ms)/1000).toFixed(2)+' 秒 · '+(i+1)+' / '+frames.length
-  $('sync').textContent=f.span_ms==null?'缺少同步帧 · 暂停更新':'校正后帧差 '+f.span_ms.toFixed(1)+' 毫秒'
+  $('time').textContent=((f.time_ms-frames[0].time_ms)/1000).toFixed(2)+' s · '+(i+1)+' / '+frames.length
+  $('sync').textContent=f.span_ms==null?'Waiting for synchronized frames':'Corrected time spread '+f.span_ms.toFixed(1)+' ms'
   $('tracks').replaceChildren()
   const visible=new Set()
   for(const tr of f.tracks){
@@ -143,8 +170,8 @@ function show(i){
       obj.matrixWorldNeedsUpdate=true
     }
     const card=document.createElement('article'),title=document.createElement('b'),pose=document.createElement('p')
-    title.textContent='#'+tr.id+'　'+(spec?(labels[spec.kind]||'耗材')+'候选':'类别待核对')
-    pose.textContent=seen?[x,y,z].map(v=>v.toFixed(1)).join('，')+' mm · '+((yaw%180+180)%180).toFixed(1)+'°':'不可见 · 保留编号'
+    title.textContent='#'+tr.id+' · '+(spec?(labels[spec.kind]||'Labware')+' candidate':'Unknown type')
+    pose.textContent=seen?[x,y,z].map(v=>v.toFixed(1)).join(', ')+' mm · '+((yaw%180+180)%180).toFixed(1)+'°':'Out of view · Track ID retained'
     card.append(title,pose)
     $('tracks').append(card)
   }
@@ -153,13 +180,13 @@ function show(i){
   cloud.geometry=new THREE.BufferGeometry()
   cloud.geometry.setAttribute('position',new THREE.Float32BufferAttribute(f.points_mm.flatMap(p=>p.map((v,i)=>(v+offset[i])/1000)),3))
   cloud.visible=f.points_mm.length>0
-  $('count').textContent=visible.size+' 件已匹配'
-  $('warn').textContent=f.review?'存在未确认的变化，请核对物品或遮挡。':''
-  $('events').textContent=f.events.map(([e,id])=>({added:'新增',removed:'移除',reappeared:'重现'})[e]+' #'+id).join(' · ')
+  $('count').textContent='Matched '+visible.size
+  $('warn').textContent=f.review?'Unconfirmed changes. Check for moved or obscured objects.':''
+  $('events').textContent=f.events.map(([e,id])=>({added:'Added',removed:'Removed',reappeared:'Reappeared'})[e]+' #'+id).join(' · ')
   render()
 }
 let timer,first=true
-function stop(){clearTimeout(timer);timer=null;$('play').textContent='播放'}
+function stop(){clearTimeout(timer);timer=null;$('play').textContent='Play'}
 function next(i){
   show(i)
   if(i+1===frames.length)return stop()
@@ -172,7 +199,7 @@ $('slider').max=frames.length-1
 $('slider').oninput=()=>{first=false;stop();show(+$('slider').value)}
 $('play').onclick=()=>{
   if(timer)return stop()
-  $('play').textContent='暂停'
+  $('play').textContent='Pause'
   const i=+$('slider').value
   next(first||i===frames.length-1?0:i);first=false
 }

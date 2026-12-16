@@ -19,17 +19,25 @@ from deck_calibration import VIEWS, Triplets
 from deck_catalog import load_catalog
 from deck_sync import package, read
 from deck_twin import Comparison, Twin
+from deck_wide import WideTracker
 
 
 def thumbnail(jpeg):
     image = cv.imdecode(np.frombuffer(jpeg, np.uint8), cv.IMREAD_REDUCED_COLOR_2)
     image = cv.resize(
-        image, (480, round(480 * image.shape[0] / image.shape[1])), interpolation=cv.INTER_AREA
+        image,
+        (480, round(480 * image.shape[0] / image.shape[1])),
+        interpolation=cv.INTER_AREA,
     )
     return (
         "data:image/jpeg;base64,"
         + base64.b64encode(cv.imencode(".jpg", image, [cv.IMWRITE_JPEG_QUALITY, 80])[1]).decode()
     )
+
+
+def decode_thumbnail(uri):
+    data = base64.b64decode(uri.partition(",")[2])
+    return cv.imdecode(np.frombuffer(data, np.uint8), cv.IMREAD_COLOR)
 
 
 def comparison_frame(warp, k, data, M=None):
@@ -92,11 +100,12 @@ def from_config(config):
 class Bridge:
     def __init__(self, model, profile, journal=None):
         self.model = model
+        self.wide = WideTracker(model.cams)
         self.comparison = Comparison(model.cams)
         self.profile = profile
         self.lock = Lock()
         self.deadline = 0
-        self.phase = "待连接"
+        self.phase = "Ready to connect"
         self.latest = None
         self.running = False
         self.index = 0
@@ -156,7 +165,7 @@ class Bridge:
                     self.overlay_until[k] = self.deadline
             if not self.running:
                 self.running = True
-                self.phase = "连接三路相机中"
+                self.phase = "Connecting to cameras…"
                 Thread(target=self.run, daemon=True).start()
             if self.latest and monotonic() - self.latest[0] < 0.5:
                 received, frame = self.latest
@@ -166,14 +175,19 @@ class Bridge:
                 if self.index != last and overlay is not None:
                     aligned = frame["aligned"]
                     frame = dict(
-                        frame, aligned={overlay: aligned[overlay]} if overlay in aligned else {}
+                        frame,
+                        aligned={overlay: aligned[overlay]} if overlay in aligned else {},
                     )
                 return {
                     "seq": self.index,
                     "age": round(1000 * (monotonic() - received)),
                     "frame": frame if self.index != last else None,
                 }
-            return {"wait": self.phase if self.phase != "采集中" else "未收到新同步帧"}
+            return {
+                "wait": self.phase
+                if self.phase != "Streaming"
+                else "Waiting for synchronized frames"
+            }
 
     def watch(self, k, queue):
         last = ""
@@ -189,7 +203,7 @@ class Bridge:
                         continue
                     h = response.headers
                     if h["X-Device"] != self.profile["device_names"][k]:
-                        self.phase = "设备与标定记录不符，请核对相机"
+                        self.phase = "Camera mismatch. Check the calibrated devices."
                         sleep(0.5)
                         continue
                     last = h["X-Seq"]
@@ -201,7 +215,7 @@ class Bridge:
             except Full:
                 continue
             except (OSError, ValueError, KeyError, TypeError):
-                self.phase = "相机连接中断，正在重试"
+                self.phase = "Camera disconnected. Retrying…"
                 sleep(0.25)
 
     def run(self):
@@ -210,6 +224,7 @@ class Bridge:
             triplets = Triplets(self.profile["offset_ms"])
             samples = deque(maxlen=60)
             self.model.last = None
+            self.wide.reset()
             self.model.arrays.last = []
             if self.model.changes:
                 self.model.changes.memory.clear()
@@ -234,6 +249,7 @@ class Bridge:
                     if triplets.resets != resets:
                         self.latest = None
                         self.model.last = None
+                        self.wide.reset()
                         self.model.arrays.last = []
                         if self.model.changes:
                             self.model.changes.memory.clear()
@@ -248,12 +264,28 @@ class Bridge:
                     jpg = {k: items[k][1] for k in VIEWS}
                     try:
                         frame = self.model.observe(times, jpg)
+                        photos = dict(zip(VIEWS, self.model.pool.map(thumbnail, jpg.values())))
+                        frame["photos"] = photos
+                        # Retain raw-to-calibrated registration with the
+                        # thumbnails so replay can reproduce the same rays.
+                        frame["registration"] = {
+                            k: m.tolist() for k, m in self.model.transforms.items() if m is not None
+                        }
+                        started = monotonic()
+                        self.wide.update(
+                            frame,
+                            lambda k, photos=photos: decode_thumbnail(photos[k]),
+                            self.model.transforms,
+                            self.model.evidence.active,
+                        )
+                        frame["compute_ms"] = round(
+                            frame["compute_ms"] + (monotonic() - started) * 1000, 1
+                        )
                     except (ValueError, cv.error, np.linalg.LinAlgError) as exc:
                         self.latest = None
-                        self.phase = "画面格式或几何异常，请复核机位"
+                        self.phase = "Invalid frame or alignment. Check camera placement."
                         print(type(exc).__name__, str(exc)[:110], flush=True)
                         continue
-                    frame["photos"] = dict(zip(VIEWS, self.model.pool.map(thumbnail, jpg.values())))
                     # Only perform the colour warp for active overlay readers.
                     with self.lock:
                         used = [k for k in frame["views"] if self.overlay_until[k] > monotonic()]
@@ -275,7 +307,7 @@ class Bridge:
                         else None
                     )
                     with self.lock:
-                        self.phase = "采集中"
+                        self.phase = "Streaming"
                         self.apply_confirmations(frame)
                         self.index += 1
                         self.latest = (received, frame)
