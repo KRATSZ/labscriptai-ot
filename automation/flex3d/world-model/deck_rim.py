@@ -6,6 +6,7 @@ independently of the rings, then check visible rings from another camera.
 
 import cv2 as cv
 import numpy as np
+
 from deck_arrays import grid, pattern, response, ring_contrast, samples
 from deck_calibration import VIEWS
 from deck_depth import available_views, rectmap
@@ -22,6 +23,40 @@ def rim(im, poses, half):
     values = cv.remap(im, x + 40 + dx * u - dy * v, 460 - y - dx * v - dy * u, cv.INTER_LINEAR)
     bands = values.reshape(len(x), -1, 2, 2, 2).mean((1, 4))
     return (bands[:, :, 1] - bands[:, :, 0]).min(1)
+
+
+def verified_grid(top, half_width, refine, vals, scores, supporting):
+    """Resolve a near tie in the top view using the same pose in the other views.
+
+    Top scores are averages. Restrict alternatives to within half a cell's
+    contribution and test at most two other orientations in the existing grid.
+    No votes are carried across hypotheses or across frames.
+    """
+    rank = 0.75 * vals.mean(1) + 0.25 * scores
+    order = np.argsort(-rank, kind="stable")
+    tried = set()
+    for j in order:
+        x, y, yaw = refine[j]
+        if len(tried) == 3 or rank[order[0]] - rank[j] > 0.5 / vals.shape[1]:
+            break
+        if yaw in tried:
+            continue
+        tried.add(yaw)
+        if j != order[0] and (
+            vals[j].mean() < 0.50 or rim(top, refine[j : j + 1], half_width)[0] <= 17
+        ):
+            continue
+        poses = grid(x + np.arange(-3, 4), y + np.arange(-3, 4), [yaw])
+        support = np.zeros(vals.shape[1], bool)
+        for response_map in supporting:
+            v, q = samples(response_map, 12, poses)
+            q = 0.5 * v.mean(1) + 0.5 * q
+            if q.max() > 0.29:
+                support |= v[q.argmax()] > 0.18
+        ids = np.flatnonzero((vals[j] > 0.31) & support)
+        if len(ids) >= 64:
+            return j, ids, len(tried)
+    return None
 
 
 class RimVerifier:
@@ -85,19 +120,13 @@ class RimVerifier:
                 yaw + np.arange(-1, 1.1, 0.5),
             )
             vals, scores = samples(top_rings, 12, refine)
-            j = (0.75 * vals.mean(1) + 0.25 * scores).argmax()
-            x, y, yaw = refine[j]
-            poses = grid(x + np.arange(-3, 4), y + np.arange(-3, 4), [yaw])
-            support = np.zeros(96, bool)
             for k in auxiliary:
                 if k not in side_rings:
                     side_rings[k] = response(cv.remap(images[k], *self.maps[k], cv.INTER_LINEAR), 9)
-                v, q = samples(side_rings[k], 12, poses)
-                q = 0.5 * v.mean(1) + 0.5 * q
-                if q.max() > 0.29:
-                    support |= v[q.argmax()] > 0.18
-            ids = np.flatnonzero((vals[j] > 0.31) & support)
-            if len(ids) >= 64:
+            match = verified_grid(top, self.width / 2, refine, vals, scores, side_rings.values())
+            if match is not None:
+                j, ids, attempt = match
+                x, y, yaw = refine[j]
                 found.append(
                     {
                         "center": [float(x), float(y), self.height],
@@ -109,5 +138,10 @@ class RimVerifier:
                         "height_source": "definition",
                     }
                 )
+                if attempt > 1:
+                    found[-1]["refinement"] = {
+                        "method": "multiview_yaw",
+                        "candidate": attempt,
+                    }
         self.angles = [int(round(g["yaw"] / 3) * 3) % 180 for g in found]
         return found

@@ -5,10 +5,12 @@ from time import perf_counter
 
 import cv2 as cv
 import numpy as np
+
 from deck_alignment import Anchor
 from deck_arrays import Arrays
 from deck_calibration import VIEWS, Camera, board_hint, corners
 from deck_catalog import annotate
+from deck_continuity import StationaryContinuity
 from deck_depth import Sweep, available_views, rectmap
 from deck_evidence import Evidence, changed_surfaces
 from deck_fiducial import board_pose
@@ -208,6 +210,7 @@ class Twin:
         self.arrays = Arrays(self.cams)
         self.references = references
         self.evidence = Evidence()
+        self.continuity = StationaryContinuity(self.cams)
         self.changes = Changes(self.cams, self.slots, references, empty) if references else None
         for k, valid in self.valid_background.items():
             for gate in (self.changes, self.visibility):
@@ -338,14 +341,20 @@ class Twin:
             g["slot"] = self.slot(g["center"])
         if self.last is None:
             self.evidence.active.clear()
+            self.continuity.reset()
             if self.visibility:
                 self.visibility.last = None
         shown, lost = self.evidence.update(t, arrays + surfaces, changes)
         arrays = [g for g in shown if g["cols"]]
         surfaces = [g for g in shown if not g["cols"]]
+        # Keep direct observations and short-lived visual confirmations separate.
+        # A continued pose never feeds the detector, association or training data.
+        continued = self.continuity.update(
+            t, images, arrays, surfaces, board, top_color=top, changes=changes
+        )
         outlines = visible_outlines(self.evidence.active, shown, top, masks, t) if masks else []
         reviews = (
-            self.visibility.update(images, t, shown + outlines + ([board] if board else []))
+            self.visibility.update(images, t, shown + continued + outlines + ([board] if board else []))
             if self.visibility
             else []
         )
@@ -363,6 +372,7 @@ class Twin:
             "span_ms": max(times.values()) - min(times.values()),
             "board": board,
             "arrays": arrays,
+            "continued": continued,
             "changes": changes,
             "tracks": [],
             "events": [],

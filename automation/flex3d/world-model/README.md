@@ -2,6 +2,10 @@
 
 This is an observation-only viewer. It consumes a separate model export and calibrated camera images. Fixed modules can be layout references. An inferred match, a manually selected mesh or an apparent empty area must never be used as robot state.
 
+When several grid angles score nearly equally from above, the rim detector checks up to three against the other views. A match still requires 64 common centers at a single angle. An alternate angle is marked as `refinement` on the direct observation.
+
+For a briefly missed grid, `continued` carries the last measured pose for at most 300 ms after two stable observations. Current texture must agree in the top view and at least one other view. A conflicting image, changed occupant or confirmed empty area cancels the estimate. Continued items cannot train the catalog, refresh their own age or supply measured points.
+
 ## Add a compatible object
 
 1. Copy its Opentrons definition JSON into `EXPORT/definitions/` and restart the viewer. Definitions in the exported analysis are also indexed. The key is `parameters.loadName`. Conflicting definitions fail at startup.

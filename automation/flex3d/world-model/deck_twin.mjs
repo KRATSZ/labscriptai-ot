@@ -449,11 +449,12 @@ if(twin){
       $('slider').value=i
       $('time').textContent=(f.span_ms==null?'':((f.time_ms-frames[0].time_ms)/1000).toFixed(1)+' s · ')+(i+1)+' / '+frames.length
     }
-    const pose=f?.board,grids=f?.arrays||[]
+    const pose=f?.board,measured=f?.arrays||[],continued=f?.continued||[]
+    const grids=[...measured,...continued]
     const labels=new Map()
     for(const g of grids){
       const key=String(g.id)
-      if(fresh&&g.reacquired&&chosen.delete(key))options()
+      if((g.continuity||(fresh&&g.reacquired))&&chosen.delete(key))options()
       const spec=catalog[chosen.get(key)]
       if(spec&&(spec.cols!==g.cols||Math.abs(g.center[2]-spec.size[2]-spec.support_mm)>7))chosen.delete(key)
     }
@@ -484,13 +485,13 @@ if(twin){
     updateMarkers(wide,surfaces.filter(g=>!g.provisional&&g.fill>=.75))
     points(patches,[...surfaces,...wide].flatMap(g=>g.points_mm||[]))
     const centers=[],edgePoints=[],visible=new Set()
-    const ids=grids.map(g=>String(g.id))
-    const signature=grids.map(g=>[g.id,g.slot,g.cols,Math.round(g.center[2])].join('/')).join(',')
+    const ids=measured.map(g=>String(g.id))
+    const signature=measured.map(g=>[g.id,g.slot,g.cols,Math.round(g.center[2])].join('/')).join(',')
     const previous=$('target').value
     if(signature!==$('target').dataset.ids){
       $('target').dataset.ids=signature
       $('target').replaceChildren(new Option('Select item',''))
-      for(const g of grids)$('target').add(new Option(slotName(g.slot)+' · #'+g.id,String(g.id)))
+      for(const g of measured)$('target').add(new Option(slotName(g.slot)+' · #'+g.id,String(g.id)))
       $('target').value=ids.includes(previous)?previous:''
       for(const id of chosen.keys())if(!ids.includes(id))chosen.delete(id)
       options()
@@ -502,7 +503,7 @@ if(twin){
       const unresolved=!labels.has(g)
       const edges=($('depth').checked||unresolved)?g.edges||[]:[]
       for(let i=0;i<edges.length;i+=2)edgePoints.push([Math.round(x)+edges[i],Math.round(y)+edges[i+1],z])
-      if(unresolved||$('rings').checked)for(const index of g.cells){
+      if(unresolved||$('rings').checked)for(const index of g.cells||[]){
         const dx=(index%n+.5-n/2)*108/n,dy=(n/3-.5-Math.floor(index/n))*108/n
         centers.push([x+dx*u-dy*v,y+dx*v+dy*u,z+1])
       }
@@ -524,21 +525,22 @@ if(twin){
       const surface=f?.surfaces?.find(g=>g.slot===name)
       const outline=f?.outlines?.find(h=>h.slot===name)
       const region=f?.regions?.find(h=>h.slot===name)
-      const obs=pose?.slot===name?'Calibration board':g?(labels.get(g)||'Unknown')+' #'+g.id:surface?(surface.provisional?'Possible':'Unknown')+' #'+surface.id:outline?'Top only #'+outline.id:region?'Check views':f?.lost?.includes(name)?'Out of view':null
+      const obs=pose?.slot===name?'Calibration board':g?(g.continuity?'Tracked ':'')+(labels.get(g)||'Unknown')+' #'+g.id:surface?(surface.provisional?'Possible':'Unknown')+' #'+surface.id:outline?'Top only #'+outline.id:region?'Check views':f?.lost?.includes(name)?'Out of view':null
       const status=obs||({added:'Added?',cleared:'Empty again',changed:'Changed',restored:'Restored',uncertain:'Check'})[change]||(bin&&fixedNames[name])||'—'
       const slot=document.createElement('strong')
       slot.textContent=name
       cells[idx].replaceChildren(slot,' '+status)
       cells[idx].className=surface||outline||region||g&&!labels.has(g)?'check':g||pose?.slot===name?'found':change?'check':''
-      cells[idx].title=region?'Changes persist in two views. Depth unknown.':outline?'Top view only. No new depth measurement.':surface?'Estimated visible surface at '+surface.center.map(v=>v.toFixed(1)).join(', ')+' mm':g?(catalog[g.model]?modelLabel(g.model):'Unknown')+' · '+g.supported+' supported centers · '+(g.height_source==='definition'?'Model top at ':'Estimated surface at ')+g.center.join(', ')+' mm · Long axis '+g.yaw+'°':''
+      cells[idx].title=g?.continuity?'Pose measured '+g.continuity.age_ms+' ms ago · Verified in '+g.continuity.views.join(', '):region?'Changes persist in two views. Depth unknown.':outline?'Top view only. No new depth measurement.':surface?'Estimated visible surface at '+surface.center.map(v=>v.toFixed(1)).join(', ')+' mm':g?(catalog[g.model]?modelLabel(g.model):'Unknown')+' · '+g.supported+' supported centers · '+(g.height_source==='definition'?'Model top at ':'Estimated surface at ')+g.center.join(', ')+' mm · Long axis '+g.yaw+'°':''
     }
     $('warn').textContent=f?(inventory?'Estimated positions · Limited view of column 3':visible.size?'Model preview · Identity unverified':'Preliminary positions · Accuracy unverified'):''
     if(f?.views?.length===3)$('warn').textContent='Three views · Right camera sees only part of column 3'
     if(f?.views?.length===2)$('warn').textContent='Two views · '+(f.views.includes('side')?'Close-up':'Right')+' camera excluded · Removal unverified'
     const updates=[
+      ...continued.map(g=>'#'+g.id+' · Stationary · Last measured '+g.continuity.age_ms+' ms ago'),
       ...wide.map(g=>'#'+g.id+(g.center?' · Stereo estimate (mm) · '+g.center.map((v,i)=>'XYZ'[i]+' '+Math.round(v)).join('  '):' · One view · Dashed sightline, depth unknown')),
       ...surfaces.map(g=>slotName(g.slot)+' #'+g.id+' · '+g.supported+' measured points'),
-      ...(f?.tracking||[]).filter(g=>g.state==='missing').map(g=>'#'+g.id+' out of view · Last seen at '+slotName(g.last_slot)),
+      ...(f?.tracking||[]).filter(g=>g.state==='missing'&&!continued.some(c=>c.id===g.id)).map(g=>'#'+g.id+' out of view · Last seen at '+slotName(g.last_slot)),
       ...(f?.tracking||[]).filter(g=>g.state==='recovered').map(g=>'#'+g.id+' located again'),
       ...(f?.outlines||[]).map(g=>slotName(g.slot)+' #'+g.id+' · Top view only'),
       ...(f?.regions||[]).map(g=>slotName(g.slot)+' · Change in two views, depth unknown'),
