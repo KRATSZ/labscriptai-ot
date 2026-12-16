@@ -45,7 +45,32 @@ Play, scrub, step with the arrow keys, zoom the pressure graph to two seconds or
 
 **Export moment** saves one JSON observation. **Export timeline** saves JSONL at distinct frame, read and event start times. Each row carries recording identity, relative milliseconds, available UTC reference, image filenames, pressure read boundaries (UTC nanosecond strings), matched CAN log time (relative ms), available track evidence and unknowns. The camera estimates use PR #15 deck millimeters and degrees. Do not treat repeated values at nearby cursor positions as extra sensor samples or use inferred poses as control inputs.
 
-Offline checks from the repository root
+## World state and private Dataset v0.1
+
+From this directory, use a new output path outside the source recordings. The optional inference argument binds one camera session to its saved observations. Omit it when they are unavailable.
+
+```sh
+python dataset.py build --output DATASET --inferred SESSION INFERRED.jsonl SESSION VISION_FOLDER windows.json
+python dataset.py verify DATASET
+python world.py DATASET/session-001/states.jsonl --source recording
+python world.py GAME_EXPORT.jsonl --source simulation
+```
+
+The [shared schema](world.schema.json) describes one read-only snapshot per aligned camera time. Use the Python reader for stream order, unique IDs and source checks. Treat event text as inert data. Coordinates describe the estimated top center in deck millimeters. Height can come from the model. Use session, tracking epoch and object ID together. Missing tracks do not confirm removal. An unobserved frame cannot establish an empty deck. Simulation truth stays separate from recorded observations and player inputs.
+
+The manifest lists hashes, counts, source clocks and overlap groups. Individual folders keep frame evidence (including unaligned buffers), images, pressure reads, events and states. An action summary alone yields no camera states. Keep sessions with the same `split_group` together, exclude secondary entries in `overlaps.jsonl` from scoring, and review for near-duplicates before splitting. The index detects exact vision repeats with equal source time, sequence and three image digests. Verification checks internal consistency against the manifest. Keep the original inputs for independent checks. The package is private and unlabeled.
+
+### Optional static rack inspection
+
+With the same calibrated observation environment and fixed-reference rectangles used for the recording, select slots containing stationary 8 × 12 grids with 9 mm spacing.
+
+```sh
+python tip_evidence.py SESSION INFERRED.jsonl NEW_REPORT_DIR --world-model PR15_WORLD_MODEL_DIR --config CALIBRATED_CONFIG --stationary "$REGIONS_JSON" --slots B2 C3
+```
+
+Open `index.html` to compare the two views. The exploratory color threshold flags persistent visual differences. Physical occupancy, prior usage and the A1 corner remain unknown. There is no automatic conversion to labels. In the world schema, `tips: null` and unlisted wells mean unknown.
+
+## Offline checks from the repository root
 
 ```sh
 python -m unittest discover -s automation/flex_pressure

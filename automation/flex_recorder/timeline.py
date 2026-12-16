@@ -262,6 +262,7 @@ def _vision(path):
                 "t": timestamp - first,
                 "index": index,
                 "seq": row.get("seq"),
+                "tracking": source.get("tracking"),
                 "tracking_epoch": epoch,
                 "span": span,
                 "objects": _objects(source.get("arrays")),
