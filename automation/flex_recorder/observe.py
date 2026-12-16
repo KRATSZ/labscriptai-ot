@@ -111,6 +111,13 @@ def registration(model, images, regions):
     return maps
 
 
+def compact_objects(objects):
+    omit = {"cells", "edges", "signature", "points_mm"}
+    return [
+        {key: value for key, value in obj.items() if key not in omit} for obj in objects
+    ]
+
+
 def observe_group(model, index, triple, offsets, images, maps):
     import cv2 as cv
 
@@ -140,14 +147,8 @@ def observe_group(model, index, triple, offsets, images, maps):
         "index": index,
         "tags": tags,
         "views": observation["views"],
-        "objects": [
-            {
-                k: v
-                for k, v in obj.items()
-                if k not in {"cells", "edges", "signature", "points_mm"}
-            }
-            for obj in observation["arrays"]
-        ],
+        "objects": compact_objects(observation["arrays"]),
+        "continued": compact_objects(observation.get("continued", [])),
         "surfaces": observation["surfaces"],
         "lost": observation["lost"],
     }
@@ -174,11 +175,16 @@ def infer(session, config, output, regions=None):
         with TemporaryDirectory(dir=output.parent, prefix=".inference-") as tmp:
             staged = Path(tmp) / "observations.jsonl"
             with staged.open("x", encoding="utf8") as out:
+                # A rejected group breaks visual continuity. A later pose must
+                # not refer across a gap in the published observations.
+                continuity = getattr(model, "continuity", None)
                 for f in frames:
                     index = f["index"]
                     images = {k: session / name for k, name in f["images"].items()}
                     if len(images) != 3:
                         errors["Missing frame"] += 1
+                        if continuity is not None:
+                            continuity.reset()
                         continue
                     if regions is not None and not maps:
                         for k in VIEWS:
@@ -195,6 +201,8 @@ def infer(session, config, output, regions=None):
                         )
                     except (ValueError, cv.error, np.linalg.LinAlgError) as exc:
                         errors[str(exc)[:120]] += 1
+                        if continuity is not None:
+                            continuity.reset()
                         continue
                     out.write(
                         json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n"

@@ -1,6 +1,7 @@
 """Offline regressions with synthetic timestamps, image paths and CAN messages."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +45,129 @@ class TestTimeline(unittest.TestCase):
                 {"top": [i], "side": [i + 4], "front": [i + 2]} for i in (2, 20, 80, 98)
             ],
         }
+
+    def tracks(self):
+        grid = {
+            "id": 9,
+            "slot": "A2",
+            "model": "rack",
+            "status": "matched",
+            "center": [50, 75, 99],
+            "yaw": 2.5,
+            "cols": 12,
+        }
+        direct = dict(grid, supported=60, refinement={"method": "spatial"})
+        held = dict(
+            grid,
+            supported=0,
+            continuity={
+                "age_ms": 60,
+                "method": "stationary_multiview",
+                "views": ["top", "front"],
+            },
+        )
+        return direct, held
+
+    def test_continued_vision_keeps_raw_evidence_and_stops_when_missing(self):
+        direct, held = self.tracks()
+        surface = {"id": 5, "points_mm": [[0, 2, 1]]}
+        rows = [
+            {"time_ms": 110, "arrays": [direct]},
+            {
+                "time_ms": 170,
+                "arrays": [],
+                "continued": [held],
+                "lost": ["A2"],
+                "surfaces": [surface],
+                "views": ["top", "front"],
+            },
+            {"time_ms": 190, "arrays": [direct]},
+            {"time_ms": 230, "arrays": []},
+        ]
+        self.write(
+            "observations.jsonl",
+            [{"index": i, "frame": frame} for i, frame in enumerate(rows)],
+        )
+        result = load(self.root)
+        frame = result["frames"][1]
+        self.assertEqual(frame["objects"], [])
+        self.assertEqual(frame["lost"], ["A2"])
+        self.assertEqual(frame["surfaces"], [surface])
+        self.assertEqual(frame["continued"], [held])
+        self.assertEqual([e["t"] for e in result["events"]], [120])
+
+    def test_pressure_sidecar_requires_matching_age_identity_and_views(self):
+        self.pressure()
+        doc = self.paired()
+        self.write("paired.json", doc)
+        direct, held = self.tracks()
+        rows = [
+            {
+                "index": i,
+                "views": ["top", "front"],
+                "tags": {k: v[0] for k, v in doc["triples"][i].items()},
+                "objects": [direct] if i == 1 else [],
+                "continued": [] if i == 1 else [held],
+            }
+            for i in (1, 2)
+        ]
+        path = self.write("inferred.jsonl", rows)
+        result = load(self.root, path)
+        a, b = result["frames"]
+        self.assertEqual(a["objects"][0]["refinement"], direct["refinement"])
+        self.assertEqual(b["objects"], [])
+        self.assertEqual(b["continued"], [held])
+        self.assertEqual(result["events"], [])
+        for invalid in [
+            dict(held, id=12),
+            dict(held, model="other"),
+            dict(held, center=[1, 2, 3]),
+            dict(held, supported=1),
+            dict(held, refinement=direct["refinement"]),
+            dict(held, continuity=dict(held["continuity"], age_ms=59)),
+            dict(held, continuity=dict(held["continuity"], views=["top", "side"])),
+            dict(held, continuity=dict(held["continuity"], views=["top", "top"])),
+        ]:
+            rows[1]["continued"] = [invalid]
+            self.write("inferred.jsonl", rows)
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                load(self.root, path)
+        for first, last in [
+            (rows[0], dict(rows[1], continued=[held, held])),
+            (rows[0], dict(rows[1], continued=[held], objects=[direct])),
+            (dict(rows[0], objects=[]), dict(rows[1], continued=[held])),
+        ]:
+            self.write("inferred.jsonl", [first, last])
+            with self.assertRaises(ValueError):
+                load(self.root, path)
+
+    def test_continuation_age_does_not_restart_and_requires_unbroken_evidence(self):
+        direct, held = self.tracks()
+
+        def row(t, arrays, continued):
+            return {
+                "index": t,
+                "frame": {
+                    "time_ms": t,
+                    "arrays": arrays,
+                    "views": ["top", "front"],
+                    "continued": continued,
+                },
+            }
+
+        def hold(t):
+            return row(
+                t, [], [dict(held, continuity=dict(held["continuity"], age_ms=t))]
+            )
+
+        path = self.write(
+            "observations.jsonl", [row(0, [direct], []), hold(60), hold(300)]
+        )
+        self.assertEqual(load(path)["events"], [])
+        for middle, last in [(hold(60), hold(301)), (row(60, [], []), hold(200))]:
+            self.write(path.name, [row(0, [direct], []), middle, last])
+            with self.assertRaises(ValueError):
+                load(path)
 
     def test_triples_keep_original_indices_and_partial_images(self):
         self.pressure()
@@ -173,6 +297,39 @@ class TestTimeline(unittest.TestCase):
             path = self.write(name, data)
             with self.subTest(name=name), self.assertRaises(ValueError):
                 load(path)
+
+
+@unittest.skipUnless(
+    os.getenv("FLEX_STATIC_SESSION") and os.getenv("FLEX_STATIC_INFERRED"),
+    "Requires a local three-camera recording of stationary grids",
+)
+class TestStaticRecording(unittest.TestCase):
+    def test_every_group_measures_the_same_arrays(self):
+        data = load(
+            Path(os.environ["FLEX_STATIC_SESSION"]),
+            Path(os.environ["FLEX_STATIC_INFERRED"]),
+        )
+        frames = data["frames"]
+        self.assertGreater(len(frames), 1)
+
+        def keys(frame):
+            return sorted(
+                (obj["id"], obj["slot"], obj["model"]) for obj in frame["objects"]
+            )
+
+        # The operator must independently verify the first frame. This test
+        # checks continuity, not the correctness of the initial classification.
+        expected = keys(frames[0])
+        self.assertTrue(expected)
+        self.assertEqual(len({k[0] for k in expected}), len(expected))
+        for frame in frames:
+            msg = f"Source group {frame['index']}"
+            self.assertEqual(set(frame["images"]), {"top", "side", "front"}, msg)
+            self.assertIsNotNone(frame["objects"], msg)
+            self.assertEqual(keys(frame), expected, msg)
+            self.assertFalse(frame["continued"], msg)
+            self.assertFalse(frame["lost"], msg)
+        self.assertNotIn("Track change", [e["label"] for e in data["events"]])
 
 
 if __name__ == "__main__":

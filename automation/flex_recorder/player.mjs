@@ -43,6 +43,37 @@ function node(name, text) {
   el.textContent = text;
   return el;
 }
+function trackTags(objects) {
+  // Keep the badges in a stable order as a track changes evidence source.
+  return [...(objects || [])]
+    .sort((a, b) => a.id - b.id)
+    .map((o) => {
+      const label = tagNames[o.model] || o.model || "Unknown";
+      const tag = node(
+        "span",
+        (o.slot || "?") + " · " + label + " #" + (o.id ?? "?"),
+      );
+      if (o.refinement) tag.title = "Detected with a refined spatial search";
+      if (data.hasContinuity) {
+        const held = o.continuity;
+        if (held) {
+          tag.className = "continued";
+          tag.title = "Stationary in " + held.views.join(", ") + " views";
+        }
+        tag.append(
+          node(
+            "small",
+            held
+              ? "Continued · " + held.age_ms + " ms"
+              : o.refinement
+                ? "Detected · refined"
+                : "Detected",
+          ),
+        );
+      }
+      return tag;
+    });
+}
 function metrics(items) {
   $("metrics").replaceChildren(
     ...items.map(([name, value]) => {
@@ -225,29 +256,18 @@ function seek(t) {
   if (f !== lastFrame) {
     lastFrame = f;
     if (data.kind === "vision" || data.hasInference)
-      scene?.update(f?.objects || [], f?.surfaces || []);
+      scene?.update(s.objects || [], f?.surfaces || []);
   }
   photo(f, s.gap);
   if (data.kind === "vision") {
-    const objects = f?.objects;
+    const objects = s.objects;
     metrics([
       ["Source frame", f ? "#" + f.index : "—"],
       ["Three-view span", ms(f?.span)],
       ["Tracked arrays", objects?.length ?? "—"],
       ["Recording gaps", data.stats.gaps],
     ]);
-    $("tags").replaceChildren(
-      ...(objects || []).map((o) =>
-        node(
-          "span",
-          (o.slot || "?") +
-            " · " +
-            (tagNames[o.model] || o.model || "Unknown") +
-            " #" +
-            (o.id ?? "?"),
-        ),
-      ),
-    );
+    $("tags").replaceChildren(...trackTags(objects));
     if (!objects?.length)
       $("tags").textContent = s.gap
         ? "Gap · observations unavailable"
@@ -274,20 +294,11 @@ function seek(t) {
         : "CAN unverified") +
       (f ? " · Frame #" + f.index : "");
     if (data.hasInference) {
-      $("tags").append(
-        ...(f?.objects || []).map((o) =>
-          node(
-            "span",
-            (o.slot || "?") +
-              " · " +
-              (tagNames[o.model] || o.model || "Unknown") +
-              " #" +
-              (o.id ?? "?"),
-          ),
-        ),
-      );
-      if (!f?.objects?.length)
-        $("tags").append(node("span", "No arrays detected"));
+      $("tags").append(...trackTags(s.objects));
+      if (!s.objects?.length)
+        $("tags").append(
+          node("span", s.objects ? "No arrays detected" : "No observations"),
+        );
     }
     $("note").textContent =
       "Blue · pressure at read midpoint. Teal ticks · CAN log times. " +
@@ -465,6 +476,8 @@ async function select(id) {
   const vision = data.kind === "vision",
     pressure = data.kind === "pressure";
   data.hasInference = pressure && data.frames.some((f) => f.objects !== null);
+  data.hasContinuity = data.frames.some((f) => f.continued?.length);
+  $("tags").classList.toggle("with-continuity", data.hasContinuity);
   rows = data.frames.length
     ? data.frames
     : pressure
@@ -491,13 +504,15 @@ async function select(id) {
   detail = false;
   $("zoom").hidden = !pressure || data.duration <= 2000;
   $("zoom").textContent = "2 s detail";
-  $("quality").textContent = data.hasInference
-    ? "Estimated from recorded frames. Identity and pose unverified. Fixed modules are references."
-    : vision
-      ? "IDs follow the tracker. A lost ID does not establish removal."
-      : pressure
-        ? "Idle capture. No motion or exposure timing measured."
-        : "Window counts only. No position or pressure samples.";
+  $("quality").textContent = data.hasContinuity
+    ? "Continued · time since last detection. Multiple views still match. Poses and IDs unverified. Fixed modules are references."
+    : data.hasInference
+      ? "Estimated from recorded frames. Identity and pose unverified. Fixed modules are references."
+      : vision
+        ? "IDs follow the tracker. A lost ID does not establish removal."
+        : pressure
+          ? "Idle capture. No motion or exposure timing measured."
+          : "Window counts only. No position or pressure samples.";
   $("scene").hidden = $("reset").hidden = !(vision || data.hasInference);
   $("signal").hidden = vision;
   if (data.hasInference) $("title").textContent = "Inferred deck & pressure";

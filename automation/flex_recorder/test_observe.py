@@ -79,6 +79,7 @@ class TestObserve(unittest.TestCase):
         (self.root / "frames/00002-side.jpg").unlink()
         observe.infer(self.root, self.config, self.output)
         self.model.observe.assert_called_once()
+        self.model.continuity.reset.assert_called_once()
         self.assertEqual(
             self.model.observe.call_args.args[0], {"top": 20, "side": 21, "front": 22}
         )
@@ -91,9 +92,41 @@ class TestObserve(unittest.TestCase):
         )
         self.assertEqual(row["lost"], ["B2"])
         self.assertEqual(row["views"], ["top", "side"])
+        self.assertEqual(row["continued"], [])
         self.model.close.assert_called_once()
         with self.assertRaises(FileExistsError):
             observe.infer(self.root, self.config, self.output)
+
+    def test_rejection_clears_continuity_before_next_group(self):
+        def attempt(times, buffers):
+            if times["top"] == 20:
+                raise ValueError("bad registration")
+            self.model.continuity.reset.assert_called_once()
+            return self.model.observe.return_value
+
+        self.model.observe.side_effect = attempt
+        observe.infer(self.root, self.config, self.output)
+        self.assertEqual(json.loads(self.output.read_text())["index"], 2)
+
+    def test_keep_continuation_separate_from_spatial_refinement(self):
+        raw = self.model.observe.return_value
+        raw["arrays"][0]["refinement"] = {"method": "spatial"}
+        evidence = {
+            "method": "stationary_multiview",
+            "views": ["top", "side"],
+            "age_ms": 60,
+        }
+        raw["continued"] = [
+            {"id": 6, "supported": 0, "continuity": evidence, "edges": [1], "cells": []}
+        ]
+        observe.infer(self.root, self.config, self.output)
+        row = json.loads(self.output.read_text().splitlines()[0])
+        self.assertEqual([o["id"] for o in row["objects"]], [12])
+        self.assertEqual(row["objects"][0]["refinement"], {"method": "spatial"})
+        self.assertEqual(
+            row["continued"], [{"id": 6, "supported": 0, "continuity": evidence}]
+        )
+        self.assertEqual(raw["continued"][0]["edges"], [1])
 
     def test_calibration_rejection_and_invalid_images_publish_nothing(self):
         self.model.observe.side_effect = ValueError("Calibration no longer aligned")

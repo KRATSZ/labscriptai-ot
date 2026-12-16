@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { snapshot } from "./state.mjs";
+import { snapshot, stateAt } from "./state.mjs";
 
 const sample = {
   t: 300,
@@ -24,8 +24,30 @@ test("never carry an old frame, mesh or image across a known gap", () => {
   assert.equal(s.frame_index, null);
   assert.equal(s.pressure.start, sample.start);
   assert.equal(s.inferred_objects, null);
+  assert.equal(s.continued_objects, null);
   assert.deepEqual(s.image_files, {});
   assert.deepEqual(snapshot(recording, "test", 600).inferred_objects, []);
+});
+test("only playback combines raw and continued tracks and only for that frame", () => {
+  const direct = { id: 1, refinement: { method: "spatial" } };
+  const held = { id: 2, supported: 0, continuity: { age_ms: 60 } };
+  const data = {
+    ...recording,
+    frames: [
+      { t: 0, objects: [{ id: 2 }] },
+      { t: 60, objects: [direct], continued: [held], lost: ["C3"] },
+      { t: 120, objects: [direct], continued: [] },
+    ],
+    events: [],
+  };
+  assert.deepEqual(stateAt(data, 60).objects, [direct, held]);
+  assert.deepEqual(stateAt(data, 120).objects, [direct]);
+  const s = snapshot(data, "example", 60);
+  assert.deepEqual(s.inferred_objects, [direct]);
+  assert.deepEqual(s.continued_objects, [held]);
+  assert.deepEqual(s.lost, ["C3"]);
+  assert.equal(snapshot(data, "example", 0).continued_objects, null);
+  assert.deepEqual(snapshot(data, "example", 120).continued_objects, []);
 });
 test("current difference and nearest sampled difference are distinct", () => {
   const data = {

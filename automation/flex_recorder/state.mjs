@@ -33,7 +33,8 @@ export function stateAt(data, t) {
     pressure: p,
     event: event && event.end >= t ? event : null,
     gap: !!frame && !f,
-    objects: f?.objects ?? null,
+    // Display only this frame's recorded estimates, even when seeking backwards.
+    objects: f?.objects ? f.objects.concat(f.continued ?? []) : null,
   };
 }
 export function snapshot(data, name, t) {
@@ -63,7 +64,8 @@ export function snapshot(data, name, t) {
     registered_views: s.frame?.registered_views ?? null,
     command_window: data.kind === "actions" ? s.event : null,
     lost: s.frame?.lost ?? null,
-    inferred_objects: s.objects,
+    inferred_objects: s.frame?.objects ?? null,
+    continued_objects: s.frame?.continued ?? null,
     physical_pose_verified: false,
     observation_only: true,
   };

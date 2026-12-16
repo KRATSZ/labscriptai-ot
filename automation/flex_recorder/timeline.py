@@ -66,15 +66,91 @@ def _rate(rows):
     return None
 
 
-def _tracks(objects):
+def _objects(arrays):
+    if arrays is None:
+        return None
+    objects = []
+    for item in arrays:
+        if "continuity" in item:
+            raise ValueError("Continued poses must be separate from array detections")
+        obj = {key: item.get(key) for key in OBJECT_FIELDS}
+        if "refinement" in item:
+            obj["refinement"] = item["refinement"]
+        objects.append(obj)
+    return objects
+
+
+def _check_continuity(frames):
+    # PR15 holds a direct pose for at most 300 ms. Never refresh its timestamp
+    # from a continued pose, or resume a chain after a missing observation.
+    anchors = {}
+    for frame in frames:
+        objects, continued = frame["objects"], frame["continued"]
+        current = {o["id"]: (frame["t"], o) for o in objects or []}
+        slots = {o["slot"] for o in objects or []}
+        if continued is not None and not isinstance(continued, list):
+            raise ValueError("Invalid continued observations")
+        for obj in continued or []:
+            ident = obj["id"]
+            evidence = obj["continuity"]
+            age = evidence["age_ms"]
+            views = evidence["views"]
+            if (
+                objects is None
+                or type(ident) is not int
+                or ident in current
+                or obj["slot"] in slots
+                or type(obj["supported"]) is not int
+                or obj["supported"] != 0
+                or "refinement" in obj
+                or evidence["method"] != "stationary_multiview"
+                or not _number(age)
+                or not 0 < age <= 300
+                or not isinstance(views, list)
+                or "top" not in views
+                or len(set(views)) != len(views)
+                or len(views) < 2
+                or not set(views) <= set(frame["registered_views"] or []) <= set(VIEWS)
+            ):
+                raise ValueError("Invalid continued track or view evidence")
+            if ident not in anchors:
+                raise ValueError("Missing direct observation for continued track")
+            stamp, direct = anchors[ident]
+            # PR15 rounds top-tag differences to two decimal places.
+            if (
+                not direct["supported"]
+                or round(frame["t"] - stamp, 2) != age
+                or any(
+                    obj.get(k) != direct[k]
+                    for k in (
+                        "slot",
+                        "model",
+                        "status",
+                        "center",
+                        "yaw",
+                        "cols",
+                        "height_source",
+                    )
+                )
+            ):
+                raise ValueError(
+                    "Continued pose or age differs from direct observation"
+                )
+            current[ident] = anchors[ident]
+            slots.add(obj["slot"])
+        anchors = current
+
+
+def _tracks(frame):
     # Changes describe the recorded output only. Lost tracks may be occluded.
     return {
         f"{o['slot'] or '?'} #{o['id']} {o['model'] or o['status'] or 'unknown'}"
-        for o in objects
+        for o in itertools.chain(frame["objects"], frame["continued"] or [])
     }
 
 
 def _camera_summary(frames):
+    _check_continuity(frames)
     events = []
     intervals = []
     for a, b in itertools.pairwise(frames):
@@ -91,7 +167,7 @@ def _camera_summary(frames):
             )
         if a["objects"] is None or b["objects"] is None:
             continue
-        before, after = _tracks(a["objects"]), _tracks(b["objects"])
+        before, after = _tracks(a), _tracks(b)
         if before != after:
             details = []
             if before - after:
@@ -136,18 +212,13 @@ def _vision(path):
             first = timestamp
         elif index <= frames[-1]["index"] or timestamp - first <= frames[-1]["t"]:
             raise ValueError("Camera times and indices must increase")
-        arrays = source.get("arrays")
-        objects = (
-            None
-            if arrays is None
-            else [{key: obj.get(key) for key in OBJECT_FIELDS} for obj in arrays]
-        )
         frames.append(
             {
                 "t": timestamp - first,
                 "index": index,
                 "span": span,
-                "objects": objects,
+                "objects": _objects(source.get("arrays")),
+                "continued": source.get("continued"),
                 "images": _images(path.parent, index, source.get("views", VIEWS)),
                 "lost": source.get("lost"),
                 "registered_views": source.get("views"),
@@ -176,7 +247,9 @@ def _observations(path, doc):
         i = row["index"]
         if type(i) is not int or not 0 <= i < len(doc["triples"]) or i in observed:
             raise ValueError("Invalid observation index")
-        if row["tags"] != {view: doc["triples"][i][view][0] for view in VIEWS}:
+        if row["tags"] != {view: doc["triples"][i][view][0] for view in VIEWS} or any(
+            type(t) is not int or t < 0 for t in row["tags"].values()
+        ):
             raise ValueError("Observation timestamps do not match recording")
         if not isinstance(row["objects"], list):
             raise TypeError("Missing array observations")
@@ -233,6 +306,8 @@ def _pressure(path, inferred=None):
         mid = np.array([(x + y) / 2e6 for x, y, _ in raw])
         ids, ts, near, radius = align(doc, mid)
         observed = _observations(inferred, doc) if inferred else {}
+        if observed.keys() - set(ids):
+            raise ValueError("Observation outside the matched recording")
         for index, times, read in zip(ids, ts, near):
             row = observed.get(int(index))
             corrected = dict(zip(VIEWS, (times - mid[0]).tolist()))
@@ -245,11 +320,8 @@ def _pressure(path, inferred=None):
                     "read": int(read),
                     "gap": float(mid[read] - times[0]),
                     "images": _images(path.parent, int(index), prefix="frames/"),
-                    "objects": [
-                        {k: obj.get(k) for k in OBJECT_FIELDS} for obj in row["objects"]
-                    ]
-                    if row
-                    else None,
+                    "objects": _objects(row["objects"]) if row else None,
+                    "continued": row.get("continued") if row else None,
                     "surfaces": row.get("surfaces", []) if row else None,
                     "lost": row.get("lost", []) if row else None,
                     "registered_views": row.get("views", []) if row else None,

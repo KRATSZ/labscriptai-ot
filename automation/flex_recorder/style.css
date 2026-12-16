@@ -410,6 +410,17 @@ footer {
 #tags span {
   overflow-wrap: anywhere;
 }
+#tags.with-continuity span {
+  flex: 0 1 calc(50% - 3px);
+}
+#tags small {
+  display: block;
+  font-size: 15px;
+}
+#tags .continued {
+  color: #465b70;
+  background: #edf0f3;
+}
 @media (max-width: 1080px) {
   .grid {
     grid-template-columns: minmax(0, 1.3fr) minmax(355px, 1fr);
