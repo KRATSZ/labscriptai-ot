@@ -62,7 +62,9 @@ def module_xml(deck, mod, book, robot_m):
                 # temperature telemetry. Leave those display segments unlit.
                 color = [.055, .07, .08, 1]
             rgba = ' '.join(map(str, color))
-            geoms.append(f'<geom name="{mod.key}_visual_{part["name"]}" type="mesh" mesh="{mesh_name}" rgba="{rgba}" group="0" mass="0"/>')
+            finish = part.get('material')
+            material = f' material="{finish}"' if finish in {'brushed_steel', 'aluminum', 'steel_dark'} else ''
+            geoms.append(f'<geom name="{mod.key}_visual_{part["name"]}" type="mesh" mesh="{mesh_name}" rgba="{rgba}"{material} group="0" mass="0"/>')
         if mod.model == 'thermocyclerModuleV2' and name == 'lid':
             # A rotating lid remains an obstacle when open. Its box follows
             # the same body as the visual cover, instead of disappearing.

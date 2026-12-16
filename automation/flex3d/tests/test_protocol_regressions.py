@@ -61,6 +61,7 @@ def run(p):
                 planned, scene = self.scene(run, self.folder / f'trash-{slot}-model')
                 names = [scene.model.geom(i).name for i in range(scene.model.ngeom)]
                 self.assertEqual(sum(name.startswith('trash_') for name in names), 5)
+                self.assertEqual(sum(name.startswith('visual_trash_') for name in names), 2)
                 self.assertFalse(any(name.startswith('waste_chute_') for name in names))
                 check_targets(planned, scene)
                 check_clearance(planned, scene)
@@ -145,6 +146,8 @@ def run(p):
             self.assertAlmostEqual(sum(planned.keys[-1].state.wells[(plate.key, f'{row}1')].values()), 10)
         # A chute wall moved into the gantry path must be an actual obstacle.
         wall = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, 'waste_chute_wall_front')
+        self.assertEqual(mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, 'slot_D3_bl_guide'), -1)
+        self.assertGreaterEqual(mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, 'flange_D3'), 0)
         carriage = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_GEOM, 'carriage_block')
         scene.at(0)
         scene.model.geom_pos[wall] = scene.data.geom_xpos[carriage]

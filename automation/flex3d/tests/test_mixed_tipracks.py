@@ -11,7 +11,7 @@ import mujoco
 import numpy as np
 
 from sim.flex_protocol import load_analysis, plan, scene_spec
-from sim.flex_scene import load_deck, load_model, write_model
+from sim.flex_scene import load_deck, load_model, tip_family_for_load_name, write_model
 from sim.play_protocol import Scene, check_clearance, check_targets
 from sim.view_scene import write_view
 from sim.machines import machine_for
@@ -43,6 +43,78 @@ def run(p):
 
 
 class MixedTipRacks(unittest.TestCase):
+    def test_flex_switches_pe_official_and_filter_same_dimensions(self):
+        """A real analysis/replay must select three same-size visual families."""
+
+        root = Path(__file__).resolve().parents[3]
+        labware = root / "automation" / "labware"
+        pe = json.loads((labware / "pe_200a_1_ts_96_tiprack_200ul.json").read_text(encoding="utf-8"))
+        from opentrons_shared_data.labware import load_definition
+
+        normal = load_definition("opentrons_flex_96_tiprack_200ul", 1)
+        filtered = load_definition("opentrons_flex_96_filtertiprack_200ul", 1)
+        definitions = json.dumps([pe, normal, filtered])
+        source_text = f'''import json
+from opentrons import protocol_api
+requirements = {{"robotType": "Flex", "apiLevel": "2.24"}}
+DEFINITIONS = json.loads({definitions!r})
+def run(p):
+    trash = p.load_trash_bin("A3")
+    pe = p.load_labware_from_definition(DEFINITIONS[0], "D1")
+    normal = p.load_labware_from_definition(DEFINITIONS[1], "D2")
+    filtered = p.load_labware_from_definition(DEFINITIONS[2], "D3")
+    pip = p.load_instrument("flex_1channel_1000", "left", tip_racks=[pe, normal, filtered])
+    for rack in (pe, normal, filtered):
+        pip.pick_up_tip(rack["A1"])
+        pip.drop_tip(trash)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / "family_switch.py"
+            source.write_text(source_text, encoding="utf-8")
+            analysis = folder / "analysis.json"
+            done = subprocess.run([sys.executable, "-m", "opentrons.cli", "analyze", "--check",
+                                   "--json-output", str(analysis), str(source)], capture_output=True,
+                                  text=True, timeout=180)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            planned = plan(load_analysis(analysis, load_deck()))
+            pipette = next(iter(planned.run.pipettes.values()))
+            self.assertEqual({tip.family for tip in pipette.tip_types}, {"pe", "official", "official_filter"})
+            self.assertEqual(len(pipette.tip_types), 3)
+            model = load_model(write_model(load_deck(), scene_spec(planned), folder / "scene"))
+            scene = Scene(planned, model, mujoco.MjData(model))
+            seats = [key for key in planned.keys if key.phase == "seat"]
+            self.assertEqual(len(seats), 3)
+            material_names = {}
+            for key in seats:
+                command = planned.run.commands[key.cmd]
+                rack = planned.run.labware[command["params"]["labwareId"]].labware
+                family = tip_family_for_load_name(rack.load_name)
+                scene.apply(key.q, key.state)
+                tip_gid = scene.tips[pipette.tool][0][0]
+                mesh = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_MESH, int(model.geom_dataid[tip_gid])) or ""
+                mat = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_MATERIAL, int(model.geom_matid[tip_gid])) or ""
+                material_names[family] = (mesh, mat)
+                self.assertGreater(model.geom_rgba[tip_gid, 3], .01)
+                if family == "pe":
+                    self.assertTrue(mesh.endswith("_pe_open"))
+                    self.assertEqual(mat, "labware_pe_tip")
+                elif family == "official":
+                    self.assertTrue(mesh.endswith("_open"))
+                    self.assertEqual(mat, "labware_official_tip")
+                else:
+                    self.assertTrue(mesh.endswith("_filter"))
+                    self.assertEqual(mat, "labware_official_filter_tip")
+            self.assertEqual(set(material_names), {"pe", "official", "official_filter"})
+            view = json.loads(write_view(planned, scene, folder).read_text(encoding="utf-8"))
+            self.assertTrue(view["dynamic"])
+            for key, frame in zip(planned.keys, view["frames"]):
+                scene.apply(key.q, key.state)
+                dynamic = dict(zip(view["dynamic"], frame["dyn"]))
+                for tip_gid, values in dynamic.items():
+                    if tip_gid in {scene.tips[pipette.tool][0][0]}:
+                        np.testing.assert_allclose(values[6:9], model.geom_rgba[tip_gid, :3], atol=1e-4)
+
     def test_ot2_switching_tips_uses_current_geometry(self):
         root = Path(__file__).resolve().parents[3]
         python = os.environ.get("OPENTRONS_OT2_PYTHON", str(root / ".venv-ot2" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")))

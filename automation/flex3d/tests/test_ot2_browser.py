@@ -27,6 +27,7 @@ class OT2BrowserExport(unittest.TestCase):
             self.addCleanup(model.close)
             view = json.loads(model.view_path.read_text())
             self.assertEqual(model.info()["robot_type"], "OT-2 Standard")
+            self.assertNotIn("body_interpolation", view)
             self.assertEqual(len(view["frames"]), len(model.plan.keys))
             rotated = []
             for index, (key, frame) in enumerate(zip(model.plan.keys, view["frames"])):
