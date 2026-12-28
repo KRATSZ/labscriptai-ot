@@ -59,6 +59,17 @@ def _probe(encoder: str, width: int, height: int, fps: int) -> tuple[bool, str]:
 
 def _write(renderer, path: Path, fps: int, width: int, height: int,
            times: Callable[[], Iterable[float]], encoder: str) -> None:
+    # Keep any previous video intact until FFmpeg succeeds. Stage on the
+    # destination filesystem so publishing is a single atomic rename.
+    path = Path(path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        staged = Path(folder) / path.name
+        _stream(renderer, staged, fps, width, height, times, encoder)
+        os.replace(staged, path)
+
+
+def _stream(renderer, path: Path, fps: int, width: int, height: int,
+            times: Callable[[], Iterable[float]], encoder: str) -> None:
     # FFmpeg may emit more than a pipe buffer of diagnostics. A file avoids
     # deadlocking the RGB input and retains the error if a driver fails later.
     with tempfile.TemporaryFile() as errors:

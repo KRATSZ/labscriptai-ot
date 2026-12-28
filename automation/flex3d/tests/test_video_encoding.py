@@ -91,7 +91,8 @@ class VideoEncoding(unittest.TestCase):
                 proc = self.process(code=0)
                 self.renderer.frame = Mock(return_value=SimpleNamespace(tobytes=lambda: b"rgb"))
                 with patch.object(video, "_probe", return_value=(True, "")) as probe, \
-                        patch.object(video.subprocess, "Popen", return_value=proc):
+                        patch.object(video.subprocess, "Popen", return_value=proc), \
+                        patch.object(video.os, "replace"):
                     frames = render_video(SimpleNamespace(duration=0.5), self.renderer, Path("clip.mp4"), 4)
                 self.assertEqual(frames, 3)
                 self.assertEqual(self.renderer.video_encoder, "h264_nvenc")
@@ -112,7 +113,8 @@ class VideoEncoding(unittest.TestCase):
         self.renderer.frame = render
         with patch.dict(os.environ, {"FLEX3D_VIDEO_ENCODER": "h264_nvenc"}), \
                 patch.object(video, "_probe", return_value=(True, "")), \
-                patch.object(video.subprocess, "Popen", side_effect=[failed, good]) as popen:
+                patch.object(video.subprocess, "Popen", side_effect=[failed, good]) as popen, \
+                patch.object(video.os, "replace"):
             self.assertEqual(self.export(), "libx264")
         self.assertEqual(samples, [(1.0, None), (1.25, "tracking"), (1.5, "tracking")] * 2)
         self.assertIn("h264_nvenc", popen.call_args_list[0].args[0])
@@ -128,6 +130,22 @@ class VideoEncoding(unittest.TestCase):
                 patch.object(video.subprocess, "Popen", return_value=proc):
             with self.assertRaises(video.EncoderError):
                 self.export()
+
+    def test_failed_encode_preserves_previous_video_and_removes_partial_output(self):
+        self.renderer.frame = lambda t: SimpleNamespace(tobytes=lambda: b"rgb")
+
+        def failed_encoder(command, **kwargs):
+            Path(command[-1]).write_bytes(b"truncated")
+            return self.process(code=1)
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "clip.mp4"
+            path.write_bytes(b"original")
+            with patch.object(video.subprocess, "Popen", side_effect=failed_encoder):
+                with self.assertRaises(video.EncoderError):
+                    video._write(self.renderer, path, 4, 64, 48, self.times, "libx264")
+            self.assertEqual(path.read_bytes(), b"original")
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_rendering_error_is_preserved_and_stops_ffmpeg(self):
         proc = self.process(code=0, running=True)
@@ -153,6 +171,7 @@ class VideoEncoding(unittest.TestCase):
         self.renderer.frame = lambda t: SimpleNamespace(tobytes=lambda: bytes(64 * 48 * 3))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "clip.mp4"
+            path.write_bytes(b"previous clip")
             selected = video.encode_video(self.renderer, path, 4, 64, 48, self.times)
             self.assertIn(selected, video.ENCODERS)
             decoded = subprocess.run(
