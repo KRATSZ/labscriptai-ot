@@ -189,23 +189,22 @@ with patch('sim.flex_scene.write_model', side_effect=RuntimeError('fixture scene
     def test_ranged_video_samples_exact_absolute_times(self):
         plan = SimpleNamespace(duration=10.0)
         renderer = FakeRenderer()
-        proc = FakeProcess()
-        with patch('sim.play_protocol.subprocess.Popen', return_value=proc):
+        with patch('sim.video_encoding.subprocess.Popen', FakeProcess):
             frames = render_video(plan, renderer, self.folder / 'clip.mp4', 4, 2.5, 4.0)
         self.assertEqual(frames, 6)
         self.assertEqual(renderer.times, [2.5, 2.75, 3.0, 3.25, 3.5, 3.75])
         self.assertTrue(all(2.5 <= t < 4.0 for t in renderer.times))
-        self.assertEqual(proc.stdin.data, b'x' * frames)
+        self.assertEqual((self.folder / 'clip.mp4').read_bytes(), b'x' * frames)
 
     def test_single_omitted_range_bound_uses_zero_and_protocol_duration(self):
         plan = SimpleNamespace(duration=10.0)
         renderer = FakeRenderer()
-        with patch('sim.play_protocol.subprocess.Popen', return_value=FakeProcess()):
+        with patch('sim.video_encoding.subprocess.Popen', FakeProcess):
             frames = render_video(plan, renderer, self.folder / 'start.mp4', 4, 2.5, None)
         self.assertEqual(frames, 30)
         self.assertEqual(renderer.times, [2.5 + i / 4 for i in range(30)])
         renderer = FakeRenderer()
-        with patch('sim.play_protocol.subprocess.Popen', return_value=FakeProcess()):
+        with patch('sim.video_encoding.subprocess.Popen', FakeProcess):
             frames = render_video(plan, renderer, self.folder / 'end.mp4', 4, None, 4.0)
         self.assertEqual(frames, 16)
         self.assertEqual(renderer.times, [i / 4 for i in range(16)])
@@ -213,7 +212,7 @@ with patch('sim.flex_scene.write_model', side_effect=RuntimeError('fixture scene
     def test_floating_point_boundary_does_not_add_a_frame_at_or_after_end(self):
         plan = SimpleNamespace(duration=2.0)
         renderer = FakeRenderer()
-        with patch('sim.play_protocol.subprocess.Popen', return_value=FakeProcess()):
+        with patch('sim.video_encoding.subprocess.Popen', FakeProcess):
             frames = render_video(plan, renderer, self.folder / 'boundary.mp4', 30, 1.0, 1.1)
         self.assertEqual(frames, 3)
         self.assertEqual(renderer.times, [1.0, 1.0 + 1 / 30, 1.0 + 2 / 30])
@@ -222,7 +221,7 @@ with patch('sim.flex_scene.write_model', side_effect=RuntimeError('fixture scene
     def test_default_whole_video_sample_sequence_is_unchanged(self):
         plan = SimpleNamespace(duration=2.0)
         renderer = FakeRenderer()
-        with patch('sim.play_protocol.subprocess.Popen', return_value=FakeProcess()):
+        with patch('sim.video_encoding.subprocess.Popen', FakeProcess):
             frames = render_video(plan, renderer, self.folder / 'whole.mp4', 3)
         self.assertEqual(frames, 7)
         self.assertEqual(renderer.times, [min(i / 3, 2.0) for i in range(7)])
@@ -241,7 +240,7 @@ with patch('sim.flex_scene.write_model', side_effect=RuntimeError('fixture scene
         ]
         for fps, t0, t1 in cases:
             with self.subTest(fps=fps, t0=t0, t1=t1):
-                with patch('sim.play_protocol.subprocess.Popen') as popen:
+                with patch('sim.video_encoding.subprocess.Popen') as popen:
                     with self.assertRaises(ValueError):
                         render_video(plan, FakeRenderer(), self.folder / 'bad.mp4', fps, t0, t1)
                     popen.assert_not_called()
@@ -288,11 +287,13 @@ class FakeStdin:
 
 
 class FakeProcess:
-    def __init__(self):
+    def __init__(self, command, **kwargs):
+        self.output = Path(command[-1])
         self.stdin = FakeStdin()
         self.returncode = None
 
     def wait(self, timeout=None):
+        self.output.write_bytes(self.stdin.data)
         self.returncode = 0
         return 0
 
