@@ -1,0 +1,167 @@
+[
+  {
+    "id": "pick_tip",
+    "action": "pick_tip",
+    "description_zh": "每个启用通道都已装头，原架对应孔从有头变为空。",
+    "reversibility": "irreversible",
+    "preconditions": ["台面、架型、孔位与计划一致", "空枪、目标孔有未使用的头", "已核对行程和三工具全程扫掠"],
+    "criteria": [
+      {
+        "metric": "tip_detected", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "tip_sensor", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      },
+      {
+        "metric": "rack_well_emptied", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "fast_tip_detector", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      }
+    ],
+    "on_fail": ["stop_and_call"],
+    "probe_options": [
+      {"id": "check_rack_frame", "description_zh": "复核同一架孔的前后清晰帧", "cost_ms": 80, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN"]},
+      {"id": "read_tip_sensor", "description_zh": "复核各通道装头回读", "cost_ms": 20, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN", "FAIL"]}
+    ],
+    "max_autonomy": "shadow", "version": 1, "approved_by": null, "status": "draft"
+  },
+  {
+    "id": "aspirate",
+    "action": "aspirate",
+    "description_zh": "同次吸液压力符合正常液体，独立计量的吸入体积误差在允许范围内。",
+    "reversibility": "irreversible",
+    "preconditions": ["新头已确认，初始持液为零", "已确认来源、液位、余量和目标量", "已核对整机路径和枪头行程"],
+    "criteria": [
+      {
+        "metric": "pressure_class", "comparator": "eq", "threshold": "normal_liquid", "unit": "class",
+        "evidence_source": "pressure_monitor", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": true, "threshold_source": "pending_measurement"
+      },
+      {
+        "metric": "aspirate_error_ul", "comparator": "between", "threshold": null, "unit": "uL",
+        "evidence_source": "source_volume_meter", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": true, "threshold_source": "pending_measurement"
+      }
+    ],
+    "on_fail": ["stop_and_call"],
+    "probe_options": [
+      {"id": "review_pressure", "description_zh": "重查同次动作的压力记录和标定版本", "cost_ms": 30, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN", "FAIL"]},
+      {"id": "read_source_meter", "description_zh": "核对同次来源计量记录", "cost_ms": 60, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN"]}
+    ],
+    "max_autonomy": "shadow", "version": 1, "approved_by": null, "status": "draft"
+  },
+  {
+    "id": "dispense",
+    "action": "dispense",
+    "description_zh": "已确认接收位置，独立计量的实收体积误差在允许范围内。",
+    "reversibility": "irreversible",
+    "preconditions": ["吸液已独立复核", "目标身份、位置和剩余容量已核对", "已核对整机路径"],
+    "criteria": [
+      {
+        "metric": "target_confirmed", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "destination_vision", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      },
+      {
+        "metric": "dispense_error_ul", "comparator": "between", "threshold": null, "unit": "uL",
+        "evidence_source": "destination_volume_meter", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": true, "threshold_source": "pending_measurement"
+      }
+    ],
+    "on_fail": ["stop_and_call"],
+    "probe_options": [
+      {"id": "read_destination_meter", "description_zh": "复核接收端前后计量记录", "cost_ms": 60, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN", "FAIL"]},
+      {"id": "review_destination", "description_zh": "复核接收端图像与目标编号", "cost_ms": 80, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN"]}
+    ],
+    "max_autonomy": "shadow", "version": 1, "approved_by": null, "status": "draft"
+  },
+  {
+    "id": "drop_tip",
+    "action": "drop_tip",
+    "description_zh": "每个启用通道均已脱头，同时看到了对应枪头进入废弃区。",
+    "reversibility": "irreversible",
+    "preconditions": ["丢头前确认有头且无待分液体", "废弃区位置与余量已核对", "路径无干涉"],
+    "criteria": [
+      {
+        "metric": "tip_detected", "comparator": "eq", "threshold": false, "unit": "bool",
+        "evidence_source": "tip_sensor", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      },
+      {
+        "metric": "tip_in_waste", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "waste_camera", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      }
+    ],
+    "on_fail": ["stop_and_call"],
+    "probe_options": [
+      {"id": "read_tip_sensor", "description_zh": "复核各通道无头回读", "cost_ms": 20, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN", "FAIL"]},
+      {"id": "review_waste", "description_zh": "复核废弃区落头记录", "cost_ms": 80, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN"]}
+    ],
+    "max_autonomy": "shadow", "version": 1, "approved_by": null, "status": "draft"
+  },
+  {
+    "id": "move_plate",
+    "action": "move_plate",
+    "description_zh": "源槽已空，指定板在目标槽，松爪后的偏移合格，周边物品未被扫倒或移位。",
+    "reversibility": "reversible",
+    "preconditions": ["已确认板型、源槽、空目标槽和夹爪状态", "核对高瓶、全部工具与带板路径的扫掠", "模块允许放板且无人员入侵"],
+    "criteria": [
+      {
+        "metric": "source_empty", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "deck_vision", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      },
+      {
+        "metric": "plate_at_target", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "deck_vision", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      },
+      {
+        "metric": "gripper_released", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "gripper_sensor", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      },
+      {
+        "metric": "placement_error_mm", "comparator": "le", "threshold": null, "unit": "mm",
+        "evidence_source": "deck_metrology", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": true, "threshold_source": "pending_measurement"
+      },
+      {
+        "metric": "surroundings_intact", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "motion_sentinel", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      }
+    ],
+    "on_fail": ["stop_and_call"],
+    "probe_options": [
+      {"id": "review_sweep", "description_zh": "复核全程监控画面和干涉告警", "cost_ms": 40, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN", "FAIL"]},
+      {"id": "review_plate_pose", "description_zh": "复核松爪后的多视角板位", "cost_ms": 90, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN"]}
+    ],
+    "max_autonomy": "shadow", "version": 1, "approved_by": null, "status": "draft"
+  },
+  {
+    "id": "open_close_lid",
+    "action": "open_close_lid",
+    "description_zh": "热循环仪开到位或关到位，模块回读与独立画面均符合本次请求。",
+    "reversibility": "reversible",
+    "preconditions": ["请求明确指定 open 或 closed", "工具已停放，盖子扫掠区域空闲", "已核对板型、位置与模块状态"],
+    "criteria": [
+      {
+        "metric": "lid_matches_request", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "thermocycler_readback", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      },
+      {
+        "metric": "lid_position_confirmed", "comparator": "eq", "threshold": true, "unit": "bool",
+        "evidence_source": "lid_camera", "freshness_ms": 300,
+        "mandatory": true, "calibration_required": false, "threshold_source": "logical"
+      }
+    ],
+    "on_fail": ["stop_and_call"],
+    "probe_options": [
+      {"id": "read_lid_state", "description_zh": "复核模块实际盖状态", "cost_ms": 20, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN", "FAIL"]},
+      {"id": "review_lid_frame", "description_zh": "核对盖子到位画面", "cost_ms": 80, "reversible": true, "read_only": true, "allowed_for": ["UNKNOWN"]}
+    ],
+    "max_autonomy": "shadow", "version": 1, "approved_by": null, "status": "draft"
+  }
+]

@@ -1,0 +1,28 @@
+{
+  "ok": true,
+  "module_http": 200,
+  "module_qpc_ms": 1381.3603999614716,
+  "frame_qpc_ms": {
+    "front": 1073,
+    "top": 1091,
+    "side": 1069
+  },
+  "observations": {
+    "state": "closed",
+    "vision_ms": 0.5474
+  },
+  "modules": [
+    {
+      "moduleModel": "thermocyclerModuleV2",
+      "compatibleWithRobot": true,
+      "moduleOffset": {
+        "slot": "B1"
+      },
+      "data": {
+        "status": "idle",
+        "lidTemperatureStatus": "idle",
+        "lidStatus": "closed"
+      }
+    }
+  ]
+}

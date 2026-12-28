@@ -1,0 +1,283 @@
+{
+  "model": "PE200-S0-lift-30-v1",
+  "source_mode": "live",
+  "volume_ul": 30,
+  "flow_ul_s": 25,
+  "run_id": "1ffab74c-601d-5224-a831-98838e143bec",
+  "groups": {
+    "normal_liquid": {
+      "dynamic_min_pa": {
+        "mean": -34.957559204101564,
+        "sd": 1.8904396391746663,
+        "low": -36.7396240234375,
+        "high": -31.76275634765625
+      },
+      "post_hold_pa": {
+        "mean": -139.08770904541015,
+        "sd": 8.302958035294473,
+        "low": -150.20550537109375,
+        "high": -127.39866638183594
+      },
+      "post_hold_delta_pa": {
+        "mean": -163.50851593017578,
+        "sd": 8.301518308771495,
+        "low": -174.6348419189453,
+        "high": -151.80937957763672
+      },
+      "dynamic_drop_pa": {
+        "mean": 59.37836608886719,
+        "sd": 1.887926897671986,
+        "low": 56.17346954345703,
+        "high": 61.096885681152344
+      }
+    },
+    "air_aspiration": {
+      "dynamic_min_pa": {
+        "mean": -430.34716796875,
+        "sd": 40.92853696273298,
+        "low": -474.1387634277344,
+        "high": -382.5711364746094
+      },
+      "post_hold_pa": {
+        "mean": 24.480429077148436,
+        "sd": 0.0790098678378366,
+        "low": 24.396484375,
+        "high": 24.58820343017578
+      },
+      "post_hold_delta_pa": {
+        "mean": -351.0934692382813,
+        "sd": 44.02931274689974,
+        "low": -385.86912536621094,
+        "high": -275.2172622680664
+      },
+      "dynamic_drop_pa": {
+        "mean": 805.9210662841797,
+        "sd": 61.11074445108856,
+        "low": 718.5248870849609,
+        "high": 872.887939453125
+      }
+    }
+  },
+  "limits_pa": {
+    "normal_liquid": {
+      "dynamic_min_pa": [
+        -74.68841171264648,
+        6.186031341552734
+      ],
+      "post_hold_pa": [
+        -188.15429306030273,
+        -89.44987869262695
+      ],
+      "post_hold_delta_pa": [
+        -212.5836296081543,
+        -113.86059188842773
+      ]
+    },
+    "air_aspiration": {
+      "dynamic_min_pa": [
+        -596.9243743159333,
+        -259.7855255864105
+      ],
+      "post_hold_pa": [
+        -13.552303314208984,
+        62.536991119384766
+      ],
+      "post_hold_delta_pa": [
+        -517.9570636069102,
+        -143.12932402736718
+      ]
+    }
+  },
+  "post_sd_exclusive_max_pa": 50.59838358561198,
+  "features": [
+    {
+      "action_id": "95910a8b-ccbd-57cb-bbba-00bf8e4731b4",
+      "expected": "normal_liquid",
+      "dynamic_min_pa": -31.76275634765625,
+      "dynamic_drop_pa": 56.17346954345703,
+      "sample_hz": 18.666343462993204,
+      "post_hold_pa": -127.39866638183594,
+      "post_hold_delta_pa": -151.80937957763672,
+      "post_sd_pa": 0.5639941667274939,
+      "timestamp_ms": 9457.9091796875
+    },
+    {
+      "action_id": "8f3abc30-0309-5ac1-8911-6daffa0db33d",
+      "expected": "air_aspiration",
+      "dynamic_min_pa": -382.5711364746094,
+      "dynamic_drop_pa": 792.8843078613281,
+      "sample_hz": 20.483701509907462,
+      "post_hold_pa": 24.444046020507812,
+      "post_hold_delta_pa": -385.86912536621094,
+      "post_sd_pa": 0.13178261411433842,
+      "timestamp_ms": 38936.0810546875
+    },
+    {
+      "action_id": "2316c5c0-fd3f-53b4-b7d9-7e485a01ae16",
+      "expected": "normal_liquid",
+      "dynamic_min_pa": -35.05189514160156,
+      "dynamic_drop_pa": 59.481231689453125,
+      "sample_hz": 20.802509819854862,
+      "post_hold_pa": -150.20550537109375,
+      "post_hold_delta_pa": -174.6348419189453,
+      "post_sd_pa": 0.20625488851321308,
+      "timestamp_ms": 65785.83325195312
+    },
+    {
+      "action_id": "1e8bb85f-f5e3-5cb1-99d4-04f0c31299b8",
+      "expected": "air_aspiration",
+      "dynamic_min_pa": -418.71942138671875,
+      "dynamic_drop_pa": 718.5248870849609,
+      "sample_hz": 20.427020963138975,
+      "post_hold_pa": 24.58820343017578,
+      "post_hold_delta_pa": -275.2172622680664,
+      "post_sd_pa": 0.14094255606956016,
+      "timestamp_ms": 97329.400390625
+    },
+    {
+      "action_id": "c1be1fdf-5bd2-5b4d-afa6-7cc062286703",
+      "expected": "normal_liquid",
+      "dynamic_min_pa": -35.7481689453125,
+      "dynamic_drop_pa": 60.25007629394531,
+      "sample_hz": 19.97204949375414,
+      "post_hold_pa": -136.51837158203125,
+      "post_hold_delta_pa": -161.02027893066406,
+      "post_sd_pa": 0.5309432199407649,
+      "timestamp_ms": 124774.8564453125
+    },
+    {
+      "action_id": "00261154-d428-5e45-824c-90e5e3a356cb",
+      "expected": "air_aspiration",
+      "dynamic_min_pa": -404.6625671386719,
+      "dynamic_drop_pa": 790.3625183105469,
+      "sample_hz": 17.232996607705307,
+      "post_hold_pa": 24.437179565429688,
+      "post_hold_delta_pa": -361.2627716064453,
+      "post_sd_pa": 0.16844049468935537,
+      "timestamp_ms": 156513.154296875
+    },
+    {
+      "action_id": "49935fce-8bff-5739-ac98-6da42766ce36",
+      "expected": "normal_liquid",
+      "dynamic_min_pa": -35.4853515625,
+      "dynamic_drop_pa": 59.890167236328125,
+      "sample_hz": 19.476675919778412,
+      "post_hold_pa": -142.06941986083984,
+      "post_hold_delta_pa": -166.47423553466797,
+      "post_sd_pa": 0.5610091804439542,
+      "timestamp_ms": 183908.27319335938
+    },
+    {
+      "action_id": "33ba8a3c-ca0d-5ce9-a8ed-aa7b461f8b79",
+      "expected": "air_aspiration",
+      "dynamic_min_pa": -474.1387634277344,
+      "dynamic_drop_pa": 854.9456787109375,
+      "sample_hz": 20.454901657021406,
+      "post_hold_pa": 24.396484375,
+      "post_hold_delta_pa": -356.4104309082031,
+      "post_sd_pa": 0.16648394161720842,
+      "timestamp_ms": 214378.64990234375
+    },
+    {
+      "action_id": "97a8779c-2b62-5150-bb70-0de2360f8704",
+      "expected": "normal_liquid",
+      "dynamic_min_pa": -36.7396240234375,
+      "dynamic_drop_pa": 61.096885681152344,
+      "sample_hz": 20.082983532678902,
+      "post_hold_pa": -139.24658203125,
+      "post_hold_delta_pa": -163.60384368896484,
+      "post_sd_pa": 0.5915624484556331,
+      "timestamp_ms": 241313.27954101562
+    },
+    {
+      "action_id": "89ef749b-2cd5-57fc-bd7a-b9b424afe3bd",
+      "expected": "air_aspiration",
+      "dynamic_min_pa": -471.6439514160156,
+      "dynamic_drop_pa": 872.887939453125,
+      "sample_hz": 18.737621003560378,
+      "post_hold_pa": 24.536231994628906,
+      "post_hold_delta_pa": -376.70775604248047,
+      "post_sd_pa": 0.07118018302353174,
+      "timestamp_ms": 269367.57666015625
+    }
+  ],
+  "windows": "pre 600 ms; dynamic through aspirate completion; hold (0,400] ms after lift",
+  "dynamic_drop_definition": "pre median minus 3-reading median-filtered minimum, Pa",
+  "reference_labels": "assigned water/air trough, no independent volume measurement",
+  "gap_pa": 151.79515075683594,
+  "standardized_difference": 27.85872285535462,
+  "loo": {
+    "correct": 9,
+    "total": 10,
+    "accuracy": 0.9,
+    "predictions": [
+      "normal_liquid",
+      "air_aspiration",
+      "normal_liquid",
+      "unknown",
+      "normal_liquid",
+      "air_aspiration",
+      "normal_liquid",
+      "air_aspiration",
+      "normal_liquid",
+      "air_aspiration"
+    ]
+  },
+  "action_ids": [
+    "95910a8b-ccbd-57cb-bbba-00bf8e4731b4",
+    "8f3abc30-0309-5ac1-8911-6daffa0db33d",
+    "2316c5c0-fd3f-53b4-b7d9-7e485a01ae16",
+    "1e8bb85f-f5e3-5cb1-99d4-04f0c31299b8",
+    "c1be1fdf-5bd2-5b4d-afa6-7cc062286703",
+    "00261154-d428-5e45-824c-90e5e3a356cb",
+    "49935fce-8bff-5739-ac98-6da42766ce36",
+    "33ba8a3c-ca0d-5ce9-a8ed-aa7b461f8b79",
+    "97a8779c-2b62-5150-bb70-0de2360f8704",
+    "89ef749b-2cd5-57fc-bd7a-b9b424afe3bd"
+  ],
+  "status": "calibrated",
+  "scope": "same Flex left S0, PE200, water/air; one tip, repeated measures; no volume estimate",
+  "holdout": {
+    "run_id": "9ee16580-e9f3-5795-90be-4d38830a039e",
+    "samples": [
+      {
+        "action_id": "d2743bbb-6732-5411-8938-f077839a495e",
+        "expected": "normal_liquid",
+        "well": "A1",
+        "window_ms": [
+          91130,
+          96827
+        ],
+        "dynamic_min_pa": -30.122100830078125,
+        "samples": 90,
+        "dynamic_prediction": "normal_liquid",
+        "full_verdict": "UNKNOWN"
+      },
+      {
+        "action_id": "de900ac9-56fb-5503-9476-6556d106b18c",
+        "expected": "air_aspiration",
+        "well": "A3",
+        "window_ms": [
+          198411,
+          206163
+        ],
+        "dynamic_min_pa": -404.8233947753906,
+        "samples": 151,
+        "dynamic_prediction": "air_aspiration",
+        "full_verdict": "UNKNOWN"
+      }
+    ],
+    "used_for_fit": false,
+    "lift_available": false,
+    "full_accuracy": null,
+    "full_reason": "no same-well lift or post-lift samples in legacy run",
+    "dynamic_only": {
+      "boundary_pa": -209.65538024902344,
+      "below": "air_aspiration",
+      "above": "normal_liquid",
+      "correct": 2,
+      "total": 2,
+      "accuracy": 1.0
+    }
+  }
+}

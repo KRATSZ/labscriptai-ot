@@ -1,0 +1,1452 @@
+{
+  "schema": "flex.handeye.v1",
+  "status": "incomplete",
+  "absolute_verified": false,
+  "views": {
+    "front": {
+      "size": [
+        1280,
+        720
+      ],
+      "pixel_P": [
+        [
+          168.35190452061818,
+          -1361.718463309762,
+          -378.94200173635625,
+          727896.8135868893
+        ],
+        [
+          -678.0620236096105,
+          109.8016571158413,
+          -1279.7827847464955,
+          776121.5945404962
+        ],
+        [
+          0.6406511503255787,
+          -0.08454646008435712,
+          -0.7631631540330789,
+          819.5510450050485
+        ]
+      ],
+      "absolute_verified": false,
+      "background_to_final_matches": [
+        {
+          "xy_px": [
+            820,
+            234
+          ],
+          "correlation": 0.9794444441795349,
+          "shift_px": [
+            -2,
+            0
+          ]
+        },
+        {
+          "xy_px": [
+            909,
+            308
+          ],
+          "correlation": 0.9691004753112793,
+          "shift_px": [
+            -2,
+            0
+          ]
+        },
+        {
+          "xy_px": [
+            1024,
+            351
+          ],
+          "correlation": 0.9691148996353149,
+          "shift_px": [
+            -2,
+            0
+          ]
+        },
+        {
+          "xy_px": [
+            782,
+            490
+          ],
+          "correlation": 0.9687698483467102,
+          "shift_px": [
+            -2,
+            0
+          ]
+        },
+        {
+          "xy_px": [
+            771,
+            613
+          ],
+          "correlation": 0.9326822757720947,
+          "shift_px": [
+            -2,
+            1
+          ]
+        },
+        {
+          "xy_px": [
+            675,
+            475
+          ],
+          "correlation": 0.9420046806335449,
+          "shift_px": [
+            -2,
+            0
+          ]
+        },
+        {
+          "xy_px": [
+            663,
+            686
+          ],
+          "correlation": 0.9699450135231018,
+          "shift_px": [
+            -2,
+            0
+          ]
+        }
+      ]
+    },
+    "side": {
+      "size": [
+        1280,
+        720
+      ],
+      "reason": "No reliably visible left nozzle. The carriage or frame occludes the endpoint.",
+      "absolute_verified": false,
+      "usable_for_3d": false,
+      "stationary_feature": {
+        "reference_box_xyxy": [
+          720,
+          363,
+          788,
+          468
+        ],
+        "observations": [
+          {
+            "id": "p02",
+            "shift_px": [
+              0,
+              0
+            ],
+            "correlation": 0.9999984502792358
+          },
+          {
+            "id": "p07",
+            "shift_px": [
+              0,
+              0
+            ],
+            "correlation": 0.9870858192443848
+          },
+          {
+            "id": "p10",
+            "shift_px": [
+              0,
+              0
+            ],
+            "correlation": 0.9850356578826904
+          }
+        ]
+      }
+    },
+    "top": {
+      "size": [
+        1280,
+        960
+      ],
+      "reason": "No reliably visible left nozzle. The carriage or frame occludes the endpoint.",
+      "absolute_verified": false,
+      "usable_for_3d": false,
+      "background_to_final_matches": [
+        {
+          "xy_px": [
+            558,
+            427
+          ],
+          "correlation": 0.9360354542732239,
+          "shift_px": [
+            0,
+            0
+          ]
+        },
+        {
+          "xy_px": [
+            700,
+            397
+          ],
+          "correlation": 0.9375134110450745,
+          "shift_px": [
+            0,
+            -2
+          ]
+        },
+        {
+          "xy_px": [
+            716,
+            524
+          ],
+          "correlation": 0.9030137658119202,
+          "shift_px": [
+            1,
+            -2
+          ]
+        },
+        {
+          "xy_px": [
+            574,
+            555
+          ],
+          "correlation": 0.9189527630805969,
+          "shift_px": [
+            1,
+            0
+          ]
+        },
+        {
+          "xy_px": [
+            739,
+            389
+          ],
+          "correlation": 0.9724523425102234,
+          "shift_px": [
+            0,
+            -2
+          ]
+        },
+        {
+          "xy_px": [
+            882,
+            358
+          ],
+          "correlation": 0.946410059928894,
+          "shift_px": [
+            0,
+            -3
+          ]
+        },
+        {
+          "xy_px": [
+            899,
+            487
+          ],
+          "correlation": 0.9525542259216309,
+          "shift_px": [
+            0,
+            -3
+          ]
+        },
+        {
+          "xy_px": [
+            755,
+            518
+          ],
+          "correlation": 0.9035220146179199,
+          "shift_px": [
+            1,
+            -2
+          ]
+        },
+        {
+          "xy_px": [
+            759,
+            546
+          ],
+          "correlation": 0.9347549080848694,
+          "shift_px": [
+            1,
+            -2
+          ]
+        },
+        {
+          "xy_px": [
+            903,
+            514
+          ],
+          "correlation": 0.9407233595848083,
+          "shift_px": [
+            0,
+            -3
+          ]
+        },
+        {
+          "xy_px": [
+            920,
+            643
+          ],
+          "correlation": 0.9653758406639099,
+          "shift_px": [
+            1,
+            -3
+          ]
+        },
+        {
+          "xy_px": [
+            776,
+            674
+          ],
+          "correlation": 0.9766291379928589,
+          "shift_px": [
+            1,
+            -2
+          ]
+        }
+      ]
+    }
+  },
+  "reference": "Flex 9.0.0 result.position (planned waypoint)",
+  "rows": [
+    {
+      "id": "p01",
+      "xyz_mm": [
+        381.0,
+        268.0,
+        175.0
+      ],
+      "holdout": false,
+      "run_id": "cf43c9c6-c152-50c0-b0bf-440a745712d5",
+      "first_frame_delay_ms": 260.9409999847412,
+      "raw_span_ms": 40,
+      "frame_qpc_ms": {
+        "top": 61237,
+        "front": 61220,
+        "side": 61197
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            397.9789622332529,
+            356.11084282681617
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            386,
+            277
+          ],
+          "edge_rows": 44,
+          "score": 205.9601287841797
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          397.9789622332529,
+          356.11084282681617
+        ]
+      },
+      "errors_px": {
+        "front": 0.4048161034312793
+      },
+      "predicted_px": {
+        "front": [
+          397.5894909932185,
+          356.2212431473924
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p02",
+      "xyz_mm": [
+        227.0,
+        266.0,
+        175.0
+      ],
+      "holdout": false,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 1268.375,
+      "raw_span_ms": 16,
+      "frame_qpc_ms": {
+        "top": 251003,
+        "front": 251006,
+        "side": 250990
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            417.2285387600028,
+            529.1856626170825
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            404,
+            457
+          ],
+          "edge_rows": 51,
+          "score": 175.98504638671875
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          417.2285387600028,
+          529.1856626170825
+        ]
+      },
+      "errors_px": {
+        "front": 0.7841936360651389
+      },
+      "predicted_px": {
+        "front": [
+          417.3145427958807,
+          528.4061993628762
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p03",
+      "xyz_mm": [
+        348.0,
+        235.0,
+        175.0
+      ],
+      "holdout": true,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 209.68379998207092,
+      "raw_span_ms": 35,
+      "frame_qpc_ms": {
+        "top": 257211,
+        "front": 257246,
+        "side": 257230
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            447.5072019824405,
+            381.4709976798144
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            443,
+            304
+          ],
+          "edge_rows": 12,
+          "score": 173.63906860351562
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          447.5072019824405,
+          381.4709976798144
+        ]
+      },
+      "errors_px": {
+        "front": 4.108957370173011
+      },
+      "predicted_px": {
+        "front": [
+          450.0905809498773,
+          384.66625725933284
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p04",
+      "xyz_mm": [
+        380.0,
+        140.0,
+        175.0
+      ],
+      "holdout": false,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 222.739000082016,
+      "raw_span_ms": 31,
+      "frame_qpc_ms": {
+        "top": 263756,
+        "front": 263774,
+        "side": 263743
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            582.9865702364705,
+            338.19455368535125
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            584,
+            258
+          ],
+          "edge_rows": 51,
+          "score": 159.3250732421875
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          582.9865702364705,
+          338.19455368535125
+        ]
+      },
+      "errors_px": {
+        "front": 0.5051019939499494
+      },
+      "predicted_px": {
+        "front": [
+          582.9448456663584,
+          337.6911779960881
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p05",
+      "xyz_mm": [
+        380.0,
+        140.0,
+        145.0
+      ],
+      "holdout": false,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 300.852499961853,
+      "raw_span_ms": 32,
+      "frame_qpc_ms": {
+        "top": 268204,
+        "front": 268206,
+        "side": 268174
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            580.632618712421,
+            369.74622955224885
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            583,
+            296
+          ],
+          "edge_rows": 46,
+          "score": 137.53590393066406
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          580.632618712421,
+          369.74622955224885
+        ]
+      },
+      "errors_px": {
+        "front": 0.5852704169011038
+      },
+      "predicted_px": {
+        "front": [
+          580.8415030024672,
+          370.2929550905873
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p06",
+      "xyz_mm": [
+        348.0,
+        235.0,
+        145.0
+      ],
+      "holdout": false,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 237.36820006370544,
+      "raw_span_ms": 17,
+      "frame_qpc_ms": {
+        "top": 276172,
+        "front": 276175,
+        "side": 276158
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            450.5842314127194,
+            415.78331947346004
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            442,
+            342
+          ],
+          "edge_rows": 20,
+          "score": 181.894287109375
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          450.5842314127194,
+          415.78331947346004
+        ]
+      },
+      "errors_px": {
+        "front": 1.4862641339262788
+      },
+      "predicted_px": {
+        "front": [
+          451.25671905398406,
+          417.10874070768784
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p07",
+      "xyz_mm": [
+        227.0,
+        266.0,
+        145.0
+      ],
+      "holdout": false,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 292.2079999446869,
+      "raw_span_ms": 29,
+      "frame_qpc_ms": {
+        "top": 285036,
+        "front": 285007,
+        "side": 285007
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            419.68045827285783,
+            559.3972300281011
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            408,
+            498
+          ],
+          "edge_rows": 47,
+          "score": 174.58551025390625
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          419.68045827285783,
+          559.3972300281011
+        ]
+      },
+      "errors_px": {
+        "front": 0.6478512557279837
+      },
+      "predicted_px": {
+        "front": [
+          419.4951394783427,
+          560.018010338636
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p08",
+      "xyz_mm": [
+        381.0,
+        268.0,
+        145.0
+      ],
+      "holdout": true,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 263.248300075531,
+      "raw_span_ms": 13,
+      "frame_qpc_ms": {
+        "top": 294268,
+        "front": 294255,
+        "side": 294255
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            398.45651825502745,
+            387.1180419921875
+          ],
+          "method": "dark_core_exit_v2",
+          "shaft_root_px": [
+            390,
+            317
+          ],
+          "edge_rows": 4,
+          "score": 152.81884765625
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          398.45651825502745,
+          387.1180419921875
+        ]
+      },
+      "errors_px": {
+        "front": 2.244436296042954
+      },
+      "predicted_px": {
+        "front": [
+          400.0246591321858,
+          388.7237905641564
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p09",
+      "xyz_mm": [
+        381.0,
+        268.0,
+        115.0
+      ],
+      "holdout": false,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 308.4690999984741,
+      "raw_span_ms": 32,
+      "frame_qpc_ms": {
+        "top": 300444,
+        "front": 300463,
+        "side": 300431
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            402.2119450953752,
+            420.30003828646784
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            394,
+            353
+          ],
+          "edge_rows": 28,
+          "score": 160.70448303222656
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          402.2119450953752,
+          420.30003828646784
+        ]
+      },
+      "errors_px": {
+        "front": 0.6483806296060595
+      },
+      "predicted_px": {
+        "front": [
+          402.3428488231222,
+          419.66500942498965
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p10",
+      "xyz_mm": [
+        227.0,
+        266.0,
+        115.0
+      ],
+      "holdout": true,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 289.81820011138916,
+      "raw_span_ms": 19,
+      "frame_qpc_ms": {
+        "top": 310860,
+        "front": 310879,
+        "side": 310863
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            423.6472148541114,
+            590.6087036132812
+          ],
+          "method": "dark_core_exit_v2",
+          "shaft_root_px": [
+            421,
+            537
+          ],
+          "edge_rows": 47,
+          "score": 170.6699981689453
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          423.6472148541114,
+          590.6087036132812
+        ]
+      },
+      "errors_px": {
+        "front": 2.1938826473275537
+      },
+      "predicted_px": {
+        "front": [
+          421.55891615829495,
+          589.9362977631458
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p11",
+      "xyz_mm": [
+        348.0,
+        235.0,
+        115.0
+      ],
+      "holdout": false,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 226.32389998435974,
+      "raw_span_ms": 16,
+      "frame_qpc_ms": {
+        "top": 321132,
+        "front": 321135,
+        "side": 321119
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            452.5430509455417,
+            448.36557020245573
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            448,
+            382
+          ],
+          "edge_rows": 51,
+          "score": 208.4109649658203
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          452.5430509455417,
+          448.36557020245573
+        ]
+      },
+      "errors_px": {
+        "front": 0.44063140960277875
+      },
+      "predicted_px": {
+        "front": [
+          452.36573961546816,
+          447.96218858245294
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    },
+    {
+      "id": "p12",
+      "xyz_mm": [
+        380.0,
+        140.0,
+        115.0
+      ],
+      "holdout": false,
+      "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+      "first_frame_delay_ms": 205.5699999332428,
+      "raw_span_ms": 32,
+      "frame_qpc_ms": {
+        "top": 330348,
+        "front": 330351,
+        "side": 330319
+      },
+      "detections": {
+        "front": {
+          "uv_px": [
+            579.1425848230136,
+            401.6272655634358
+          ],
+          "method": "shaft_flank_contrast_v1",
+          "shaft_root_px": [
+            580,
+            334
+          ],
+          "edge_rows": 49,
+          "score": 159.15101623535156
+        },
+        "side": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "side"
+        },
+        "top": {
+          "uv_px": null,
+          "reason": "no verified nozzle endpoint behind carriage or frame",
+          "method": "visibility_exclusion",
+          "view": "top"
+        }
+      },
+      "uv_px": {
+        "front": [
+          579.1425848230136,
+          401.6272655634358
+        ]
+      },
+      "errors_px": {
+        "front": 0.41504226071865596
+      },
+      "predicted_px": {
+        "front": [
+          578.8381310628135,
+          401.3451875847092
+        ]
+      },
+      "xyz_hat_mm": null,
+      "error_mm": null,
+      "delta_mm": null,
+      "reason": "need two views"
+    }
+  ],
+  "summary": {
+    "fit": {
+      "px": {
+        "front": {
+          "n": 9,
+          "mean": 0.6575057599921366,
+          "max": 1.4862641339262788
+        },
+        "side": null,
+        "top": null
+      },
+      "mm": null,
+      "total": 9
+    },
+    "holdout": {
+      "px": {
+        "front": {
+          "n": 3,
+          "mean": 2.849092104514506,
+          "max": 4.108957370173011
+        },
+        "side": null,
+        "top": null
+      },
+      "mm": null,
+      "total": 3
+    }
+  },
+  "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+  "initial_run_id": "cf43c9c6-c152-50c0-b0bf-440a745712d5",
+  "source_mode": "live",
+  "visibility_review": {
+    "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+    "initial_run_id": "cf43c9c6-c152-50c0-b0bf-440a745712d5",
+    "excluded_views": [
+      "side",
+      "top"
+    ],
+    "scope": "Static review of all 12 triads. Applies to this installation and capture only.",
+    "front": "Bare nozzle end visible. Inspect the yellow circles against the unmarked JPEGs. The dark-core fallback was added after reviewing p08 and p10 detection failures.",
+    "side": "The apparent black bar beneath the gripper at B2 does not track nozzle Z. Compare p02, p07, p10 at 175, 145, 115 mm. Elsewhere the carriage or foreground frame obstructs the nozzle. No certified nozzle correspondences.",
+    "top": "Overhead carriage and crossbeam obscure the end. Do not substitute housing corners or use the Z=0 homography on elevated points.",
+    "deck": "Original manual seating-rectangle estimates reused on bg-top.jpg. For all 12 anchors a 50 x 50 pixel reference patch from the earlier inspection matched at zero integer offset within +/-8 px on this run's background. Minimum normalized correlation exceeded 0.98. The nominal rectangle is not surveyed.",
+    "interruption": "M2 lid guard rejected jawState gripping after p01. Stopped and rechecked. Opentrons 9.0.0 OT3API._cache_and_maybe_retract_mount calls idle_gripper during pipette movement. History verified against setup and p01, pre-resume frames compared, then continued at p02. No gripper commands were dispatched."
+  },
+  "detection_review": {
+    "projection_holdout_excluded": true,
+    "detector_fully_blind": false,
+    "note": "Front image-only detector developed on fit images. A fallback was added after inspecting missed holdout images. No XYZ or projection was used for detection.",
+    "fallback_ids": [
+      "p08",
+      "p10"
+    ],
+    "before_fallback": {
+      "summary": {
+        "fit": {
+          "px": {
+            "front": {
+              "n": 9,
+              "mean": 0.6575057599921366,
+              "max": 1.4862641339262788
+            },
+            "side": null,
+            "top": null
+          },
+          "mm": null,
+          "total": 9
+        },
+        "holdout": {
+          "px": {
+            "front": {
+              "n": 1,
+              "mean": 4.108957370173011,
+              "max": 4.108957370173011
+            },
+            "side": null,
+            "top": null
+          },
+          "mm": null,
+          "total": 3
+        }
+      },
+      "holdouts": [
+        {
+          "id": "p03",
+          "detection": {
+            "uv_px": [
+              447.5072019824405,
+              381.4709976798144
+            ],
+            "method": "shaft_flank_contrast_v1",
+            "shaft_root_px": [
+              443,
+              304
+            ],
+            "edge_rows": 12,
+            "score": 173.63906860351562
+          },
+          "errors_px": {
+            "front": 4.108957370173011
+          }
+        },
+        {
+          "id": "p08",
+          "detection": {
+            "uv_px": null,
+            "reason": "insufficient shaft edges"
+          },
+          "errors_px": {}
+        },
+        {
+          "id": "p10",
+          "detection": {
+            "uv_px": null,
+            "reason": "no isolated terminal contrast"
+          },
+          "errors_px": {}
+        }
+      ]
+    }
+  },
+  "triangulation": {
+    "available": false,
+    "n": 0,
+    "mean_mm": null,
+    "max_mm": null,
+    "axis_mae_mm": null,
+    "axis_max_mm": null,
+    "reason": "Only one calibrated view observes the nozzle."
+  },
+  "evidence": ".agent-runs/flex-physical-agi/first-run-live/m3-handeye-5734126d-2eeb-593e-9228-0d04df81e28a",
+  "deck_plane": {
+    "schema": "flex.scale.v1",
+    "status": "draft",
+    "absolute_verified": false,
+    "timestamp_ms": null,
+    "view": "top",
+    "planes": [
+      {
+        "height_mm": 0,
+        "sample_count": 12,
+        "fit_count": 9,
+        "holdout_count": 3,
+        "homography_px_to_mm": [
+          [
+            0.0012384619859891755,
+            -0.0001568567859792605,
+            -0.3956759153819517
+          ],
+          [
+            -0.00018859906244612045,
+            -0.0009232748918884011,
+            0.9183878576583732
+          ],
+          [
+            4.654608382510225e-08,
+            -2.7468675914778077e-09,
+            0.0013661969264917462
+          ]
+        ],
+        "fit_uv_px": [
+          [
+            700.0,
+            397.0
+          ],
+          [
+            716.0,
+            524.0
+          ],
+          [
+            574.0,
+            555.0
+          ],
+          [
+            739.0,
+            389.0
+          ],
+          [
+            899.0,
+            487.0
+          ],
+          [
+            755.0,
+            518.0
+          ],
+          [
+            759.0,
+            546.0
+          ],
+          [
+            903.0,
+            514.0
+          ],
+          [
+            776.0,
+            674.0
+          ]
+        ],
+        "center_px": [
+          757.8888888888889,
+          511.55555555555554
+        ],
+        "local_mm_per_px": [
+          0.8850064037375348,
+          0.6683731628928922
+        ],
+        "fit": {
+          "rmse_mm": 0.9270900788732563,
+          "max_error_mm": 1.5192103084473798,
+          "rmse_px": 1.3432123753202627,
+          "max_reprojection_px": 2.2084629010321843,
+          "max_scale_error_pct": 12.956734808734872
+        },
+        "holdout": {
+          "rmse_mm": 0.9332707161414949,
+          "max_error_mm": 1.176928926961151,
+          "rmse_px": 1.301273008753171,
+          "max_reprojection_px": 1.7496850653443476,
+          "max_scale_error_pct": 0.3672678360836734
+        }
+      }
+    ],
+    "sample_count": 12,
+    "source": "bg-top.jpg",
+    "samples": [
+      {
+        "slot": "B2",
+        "xy_mm": [
+          164.0,
+          300.0
+        ],
+        "uv_px": [
+          558,
+          427
+        ],
+        "height_mm": 0,
+        "holdout": true
+      },
+      {
+        "slot": "B2",
+        "xy_mm": [
+          292.0,
+          300.0
+        ],
+        "uv_px": [
+          700,
+          397
+        ],
+        "height_mm": 0,
+        "holdout": false
+      },
+      {
+        "slot": "B2",
+        "xy_mm": [
+          292.0,
+          214.0
+        ],
+        "uv_px": [
+          716,
+          524
+        ],
+        "height_mm": 0,
+        "holdout": false
+      },
+      {
+        "slot": "B2",
+        "xy_mm": [
+          164.0,
+          214.0
+        ],
+        "uv_px": [
+          574,
+          555
+        ],
+        "height_mm": 0,
+        "holdout": false
+      },
+      {
+        "slot": "B3",
+        "xy_mm": [
+          328.0,
+          300.0
+        ],
+        "uv_px": [
+          739,
+          389
+        ],
+        "height_mm": 0,
+        "holdout": false
+      },
+      {
+        "slot": "B3",
+        "xy_mm": [
+          456.0,
+          300.0
+        ],
+        "uv_px": [
+          882,
+          358
+        ],
+        "height_mm": 0,
+        "holdout": true
+      },
+      {
+        "slot": "B3",
+        "xy_mm": [
+          456.0,
+          214.0
+        ],
+        "uv_px": [
+          899,
+          487
+        ],
+        "height_mm": 0,
+        "holdout": false
+      },
+      {
+        "slot": "B3",
+        "xy_mm": [
+          328.0,
+          214.0
+        ],
+        "uv_px": [
+          755,
+          518
+        ],
+        "height_mm": 0,
+        "holdout": false
+      },
+      {
+        "slot": "C3",
+        "xy_mm": [
+          328.0,
+          193.0
+        ],
+        "uv_px": [
+          759,
+          546
+        ],
+        "height_mm": 0,
+        "holdout": false
+      },
+      {
+        "slot": "C3",
+        "xy_mm": [
+          456.0,
+          193.0
+        ],
+        "uv_px": [
+          903,
+          514
+        ],
+        "height_mm": 0,
+        "holdout": false
+      },
+      {
+        "slot": "C3",
+        "xy_mm": [
+          456.0,
+          107.0
+        ],
+        "uv_px": [
+          920,
+          643
+        ],
+        "height_mm": 0,
+        "holdout": true
+      },
+      {
+        "slot": "C3",
+        "xy_mm": [
+          328.0,
+          107.0
+        ],
+        "uv_px": [
+          776,
+          674
+        ],
+        "height_mm": 0,
+        "holdout": false
+      }
+    ],
+    "note": "Manual stop-based estimates against nominal CAD at z=0, not metrology or a 3D camera."
+  },
+  "closure": {
+    "tailscaled_absent_after_disconnect": true,
+    "checked_at": "2026-12-25T01:48:04.378433+08:00",
+    "run_id": "5734126d-2eeb-593e-9228-0d04df81e28a",
+    "active_run": false,
+    "home_response": {
+      "message": "Homing robot."
+    },
+    "inspection": "inspect-front.jpg"
+  }
+}

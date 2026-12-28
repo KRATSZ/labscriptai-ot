@@ -1,0 +1,49 @@
+{
+  "source_mode": "sim",
+  "calibration_version": "sim-example-v1",
+  "notice": "仅用于仿真演示、不是真机标定。禁止用于 live 或 replay。示例量程与允差不提供观测值。",
+  "pressure_fit_origin": "verify.pressure_classifier.fit_from_records(verify.synthetic_inputs.controls())，五条合成对照。只用于验证示例标定版本。",
+  "pressure_fit": {
+    "source_mode": "sim", "volume_ul": 50.0, "min_snr": 5.0,
+    "duration_ms": [950.0, 1050.0],
+    "liquid_center": [20.096173395599713, 6.968705770173827, 0.03881781735659643],
+    "liquid_radius": [0.9401024859561958, 0.9401024859561958, 0.9401024859561958],
+    "air_center": [4.072442666057546, -0.034975383287749295, 0.027554911655817367],
+    "air_radius": [0.9401024859561958, 0.9401024859561958, 0.9401024859561958],
+    "liquid_count": 3, "air_count": 2
+  },
+  "profiles": {
+    "aspirate": {
+      "source_mode": "sim", "card_id": "aspirate", "version": 1,
+      "criteria": {
+        "pressure_class": {
+          "source_mode": "sim", "source": "pressure_monitor", "unit": "class",
+          "calibrated": true,
+          "calibration_id": "2dd950976a484f1d73e49d0cf05ae1ec8a1384d712ff23316ef5a86aa90b1b88"
+        },
+        "aspirate_error_ul": {
+          "source_mode": "sim", "source": "source_volume_meter", "unit": "uL",
+          "calibrated": true, "range": [-10, 10], "threshold": [-2, 2]
+        }
+      }
+    },
+    "dispense": {
+      "source_mode": "sim", "card_id": "dispense", "version": 1,
+      "criteria": {
+        "dispense_error_ul": {
+          "source_mode": "sim", "source": "destination_volume_meter", "unit": "uL",
+          "calibrated": true, "range": [-8, 8], "threshold": [-1, 1]
+        }
+      }
+    },
+    "move_plate": {
+      "source_mode": "sim", "card_id": "move_plate", "version": 1,
+      "criteria": {
+        "placement_error_mm": {
+          "source_mode": "sim", "source": "deck_metrology", "unit": "mm",
+          "calibrated": true, "range": [0, 5], "threshold": 0.75
+        }
+      }
+    }
+  }
+}

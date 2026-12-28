@@ -1,0 +1,37 @@
+{
+  "liquid": "water",
+  "tip_slot": "A2",
+  "tip_rack": "pe_200a_1_ts_96_tiprack_200ul",
+  "tip_well": "B6",
+  "reservoir_slot": "D2",
+  "source": "A1",
+  "receiver": "A2",
+  "volume_ul": 30,
+  "flow_ul_s": 25,
+  "source_z_mm": 2,
+  "receiver_z_mm": 5,
+  "predictions": {
+    "pick_tip": {
+      "predicted_success": true,
+      "confidence": 0.8,
+      "model_version": "flex-m1-v1"
+    },
+    "aspirate": {
+      "predicted_success": true,
+      "confidence": 0.8,
+      "model_version": "flex-m1-v1"
+    },
+    "dispense": {
+      "predicted_success": true,
+      "confidence": 0.8,
+      "model_version": "flex-m1-v1"
+    },
+    "drop_tip": {
+      "predicted_success": true,
+      "confidence": 0.8,
+      "model_version": "flex-m1-v1"
+    }
+  },
+  "operator": "fixture",
+  "run_id": "1ffab74c-601d-5224-a831-98838e143bec"
+}

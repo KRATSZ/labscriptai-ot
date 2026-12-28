@@ -1,0 +1,55 @@
+{
+  "schema": "flex.physical-agi.physical-lessons.v1",
+  "recorded_on": "2026-12-18",
+  "source": "operator_report",
+  "citation": "Gao, Yuan et al. Autonomous Liquid-handling Robotics Scripting for Accessible and Responsible Protein Engineering. bioRxiv, 2025. DOI 10.1101/2025.09.30.679666",
+  "lessons": [
+    {
+      "id": "lesson_001_positive_d2_pe50",
+      "kind": "success",
+      "run": "live-stage23",
+      "transit": { "from_slot": "C3", "to_slot": "D2" },
+      "bottle": { "slot": "D2", "capacity_ml": 500, "type": "wide_mouth", "height_mm": 178 },
+      "tip": { "rack": "C3", "well": "A6", "model": "PE50", "capacity_ul": 50 },
+      "vlm_lode_difference_mm": 2.59,
+      "aspirate": { "liquid": "water", "tip_z_mm": 144, "command_ul": 50 },
+      "dispense": { "slot": "A3", "command_ul": 50 },
+      "summary_zh": "C3 的 A6 装短枪头后，向左移至 D2 广口瓶，浸水吸取并排入 A3，真机闭环完成。50 µL 是设定量，未独立计量。",
+      "action_zh": "换布局后重新核对瓶口、液面、整机头路径和行程。历史成功不能替代本次预检。"
+    },
+    {
+      "id": "lesson_002_negative_b3_gripper_sweep",
+      "kind": "collision",
+      "run": "live-blind-01",
+      "transit": { "from_slot": "C2", "to_slot": "B3" },
+      "bottle": { "slot": "B3", "height_mm": 178, "tipped_over": true },
+      "tool": { "name": "extensionGripper", "approx_dx_mm": 90, "approx_bottom_z_mm": 160 },
+      "hover_monitor": { "halted": true, "descent_started": false },
+      "guard_code": "GANTRY_GRIPPER_COLLISION",
+      "mitigations": ["require_gantry_sweep", "restrict_tall_bottle_placement", "use_shorter_bottle"],
+      "summary_zh": "从 C2 向右移至 B3 时，右侧夹爪扫倒高瓶。AEGIS 悬停监控随后拦截，未继续下降。",
+      "action_zh": "每次横移前检查三工具全程扫掠。高瓶限制摆位或换矮瓶，保留悬停监控。"
+    },
+    {
+      "id": "lesson_003_tip_max_z_bounds",
+      "kind": "travel_limits",
+      "mount": "left",
+      "bare_nozzle_max_z_mm": 246.4,
+      "tips": [
+        { "model": "PE50", "capacity_ul": 50, "exposed_mm": 47.4, "reported_tip_max_z_mm": 199, "derived_tip_max_z_mm": 199, "consistent": true },
+        { "capacity_ul": 1000, "exposed_mm": 95.6, "reported_tip_max_z_mm": 161, "derived_tip_max_z_mm": 150.8, "consistent": false }
+      ],
+      "summary_zh": "左臂空载喷嘴与装头后的枪尖使用不同的 Z 上限。1000 µL 原记录的 161 mm 与按露出长度推算的 150.8 mm 不一致。",
+      "action_zh": "先核实安装型号、坐标基准和行程。未核实前不得将冲突值用作动作许可。"
+    },
+    {
+      "id": "lesson_004_deck_config_sync",
+      "kind": "configuration",
+      "endpoint": "/deck_configuration",
+      "example_swapped_slots": ["C3", "D3"],
+      "required_before": "pickTip",
+      "summary_zh": "机器人台面配置可能滞后于实物摆位，例如 C3 与 D3 互换。",
+      "action_zh": "取头前核对实物、机器人台面配置与计划槽位，确认同步后再取头。"
+    }
+  ]
+}

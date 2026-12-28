@@ -1,0 +1,141 @@
+{
+  "data": [
+    {
+      "commandType": "loadPipette",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "loadLabware",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "loadLabware",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "moveToWell",
+      "status": "succeeded",
+      "params": {
+        "wellName": "G8"
+      }
+    },
+    {
+      "commandType": "pickUpTip",
+      "status": "succeeded",
+      "params": {
+        "wellName": "G8"
+      }
+    },
+    {
+      "commandType": "moveToCoordinates",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "moveToCoordinates",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "moveToCoordinates",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "moveToWell",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A3"
+      }
+    },
+    {
+      "commandType": "aspirate",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A3",
+        "volume": 50.0
+      }
+    },
+    {
+      "commandType": "moveToWell",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A3"
+      }
+    },
+    {
+      "commandType": "dispenseInPlace",
+      "status": "succeeded",
+      "params": {
+        "volume": 50.0
+      }
+    },
+    {
+      "commandType": "moveToWell",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A1"
+      }
+    },
+    {
+      "commandType": "aspirate",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A1",
+        "volume": 50.0
+      }
+    },
+    {
+      "commandType": "moveToWell",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A1"
+      }
+    },
+    {
+      "commandType": "moveToWell",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A2"
+      }
+    },
+    {
+      "commandType": "dispense",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A2",
+        "volume": 50.0
+      }
+    },
+    {
+      "commandType": "moveToWell",
+      "status": "succeeded",
+      "params": {
+        "wellName": "A2"
+      }
+    },
+    {
+      "commandType": "moveToCoordinates",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "moveToCoordinates",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "moveToAddressableAreaForDropTip",
+      "status": "succeeded",
+      "params": {}
+    },
+    {
+      "commandType": "dropTipInPlace",
+      "status": "succeeded",
+      "params": {}
+    }
+  ]
+}

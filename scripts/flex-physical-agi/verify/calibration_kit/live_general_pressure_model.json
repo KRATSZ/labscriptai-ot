@@ -1,0 +1,61 @@
+{
+  "model": "PE200-S0-power-v1",
+  "status": "calibrated",
+  "source_mode": "live",
+  "liquid": "water",
+  "ambient_pa": 24.677692413330078,
+  "a": 32.090050712304006,
+  "b": 0.44,
+  "c": 23.239090187472556,
+  "density_scale": 1.0,
+  "viscosity_scale": 1.0,
+  "dynamic_pa_per_flow": 3.8220530700683595,
+  "volumes_ul": [
+    20,
+    30,
+    50,
+    100
+  ],
+  "domain_ul": [
+    10,
+    200
+  ],
+  "training_n": 26,
+  "run_ids": [
+    "1ffab74c-601d-5224-a831-98838e143bec",
+    "5ada091b-2154-5129-8a0d-f159c0904f37",
+    "8f8780f8-62b3-557f-a89c-a2c2ecb008e9"
+  ],
+  "scope": "left S0 / PE200, inferred pressure only, no delivered volume measurement",
+  "calibration_id": "8f8780f8-62b3-557f-a89c-a2c2ecb008e9",
+  "reference": "D2/A1 water and D2/A3 air, repeated measures, commanded volumes",
+  "hold_ms": 500,
+  "training_actions": [
+    "95910a8b-ccbd-57cb-bbba-00bf8e4731b4",
+    "8f3abc30-0309-5ac1-8911-6daffa0db33d",
+    "2316c5c0-fd3f-53b4-b7d9-7e485a01ae16",
+    "1e8bb85f-f5e3-5cb1-99d4-04f0c31299b8",
+    "c1be1fdf-5bd2-5b4d-afa6-7cc062286703",
+    "00261154-d428-5e45-824c-90e5e3a356cb",
+    "49935fce-8bff-5739-ac98-6da42766ce36",
+    "33ba8a3c-ca0d-5ce9-a8ed-aa7b461f8b79",
+    "97a8779c-2b62-5150-bb70-0de2360f8704",
+    "89ef749b-2cd5-57fc-bd7a-b9b424afe3bd",
+    "027780dc-1baf-5357-b57b-0d7eb7075205",
+    "6c58f4d2-4311-5d21-acfe-0d1d0c704cf1",
+    "3f6d8f22-cb40-543f-8006-73bd4c61f186",
+    "7f36eb0c-ddfc-5225-abf7-486be2aa302d",
+    "823b6cca-5b53-5640-9c85-0b5169ad1d25",
+    "d583cc5d-3d26-55fb-b571-ee24b4b7d2ad",
+    "087ea29a-bc5e-568f-b8db-b2769a3f32a8",
+    "8bad5331-ddfa-5388-9b2c-e6266b0fbc27",
+    "d4aaf4b6-d4b7-5482-9daa-5cf9ce13850d",
+    "7f3bda73-ce4d-5893-8ea0-730936c50e5c",
+    "cf17e9f4-d849-5a10-b3da-d1c43428dd56",
+    "561a9845-c5fa-57c6-874d-bbbe6b0fd1cc",
+    "f41a5a42-0ebe-568b-aba3-2c29fdf35e16",
+    "01c4bfc7-3b71-5b71-bf70-bb9fe42b5a17",
+    "07e269d4-a36d-5468-965c-839eb09cb13d",
+    "eed8935c-8d6a-5c70-a2a3-488c54ff2d04"
+  ]
+}

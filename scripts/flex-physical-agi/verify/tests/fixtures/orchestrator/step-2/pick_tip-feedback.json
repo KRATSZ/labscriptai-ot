@@ -1,0 +1,12 @@
+{
+  "observations": {
+    "well": "G8",
+    "tipDetected": true
+  },
+  "stage1_local_ms": 44.809,
+  "stage1": {
+    "observations": {
+      "emptied": true
+    }
+  }
+}
