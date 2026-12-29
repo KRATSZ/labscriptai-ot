@@ -84,7 +84,8 @@ class DriftTracker:
         return np.vstack([M, [0, 0, 1]])
 
 
-def rectify(top, tracker=None):
+def rectify_canvas(top, tracker=None):
+    """Register the entire padded plane once for both slot and scene observers."""
     if isinstance(top, (str, Path)):
         top = cv.imread(str(top))
     if top is None or top.shape[:2] != (960, 1280) or top.dtype != np.uint8:
@@ -92,9 +93,12 @@ def rectify(top, tracker=None):
     if top.ndim == 2:
         top = cv.cvtColor(top, cv.COLOR_GRAY2BGR)
     correction = tracker.update(top) if tracker else np.eye(3)
-    bev = cv.warpPerspective(
+    return cv.warpPerspective(
         top, TRANSFORM @ H @ correction, (912 + 2 * PAD, 814 + 2 * PAD)
     )
+
+
+def slot_crops(bev):
     # Include a halo so a raised edge row projected outside the CAD footprint survives.
     return {
         s: bev[
@@ -103,6 +107,10 @@ def rectify(top, tracker=None):
         ]
         for s, (x, y) in sorted(SLOTS.items())
     }
+
+
+def rectify(top, tracker=None):
+    return slot_crops(rectify_canvas(top, tracker))
 
 
 @lru_cache(None)

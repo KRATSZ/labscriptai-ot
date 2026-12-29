@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Flex 动态世界模型</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink:#142033; --muted:#526276; --line:#b8c3d2; --panel:#fff; --wash:#eef3f8;
+      --accent:#0759b7; --good:#067647; --good-wash:#dff8eb;
+      --warn:#8a4b00; --warn-wash:#fff0cf; --bad:#a32929; --bad-wash:#ffe2e2;
+      --shadow:0 2px 10px rgba(20,32,51,.09);
+    }
+    * { box-sizing:border-box; }
+    body { margin:0; min-width:320px; background:var(--wash); color:var(--ink);
+      font:17px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",
+      "Noto Sans CJK SC",sans-serif; }
+    button,input { font:inherit; }
+    button { min-height:44px; border:1px solid #7890aa; border-radius:9px; padding:7px 13px;
+      background:#fff; color:var(--ink); cursor:pointer; font-weight:700; }
+    button:hover,button:focus-visible { border-color:var(--accent); outline:3px solid #a6ccff; }
+    button.primary { background:var(--accent); color:#fff; border-color:#06458d; }
+    button[disabled] { opacity:.45; cursor:not-allowed; }
+    .app { max-width:1500px; margin:0 auto; padding:14px; }
+    .topbar { display:flex; gap:13px; align-items:flex-start; justify-content:space-between;
+      flex-wrap:wrap; margin-bottom:12px; }
+    h1 { font-size:clamp(25px,3vw,38px); line-height:1.1; margin:0 0 5px; }
+    h2 { font-size:21px; margin:0 0 10px; } h3 { font-size:18px; margin:0 0 7px; }
+    .subtitle { color:var(--muted); font-size:16px; }
+    .badge-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+    .badge,.source,.quality { display:inline-flex; align-items:center; gap:5px;
+      border:1px solid var(--line); border-radius:999px; padding:5px 10px;
+      background:var(--panel); font-size:15px; font-weight:800; }
+    .quality.ok { background:var(--good-wash); color:var(--good); border-color:#81cda8; }
+    .quality.uncertain { background:var(--warn-wash); color:var(--warn); border-color:#ddb36c; }
+    .quality.bad { background:var(--bad-wash); color:var(--bad); border-color:#dc9a9a; }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px;
+      box-shadow:var(--shadow); padding:13px; }
+    .main-grid { display:grid; grid-template-columns:minmax(0,1.55fr) minmax(380px,.95fr); gap:12px; }
+    .stage { position:relative; width:100%; aspect-ratio:912 / 814; overflow:hidden;
+      border-radius:10px; background:#182333; border:2px solid #53657b; }
+    .stage img { display:block; width:100%; height:100%; object-fit:contain; }
+    .stage-placeholder { position:absolute; inset:0; display:grid; place-items:center;
+      padding:24px; color:#eef5ff; text-align:center; font-size:22px; font-weight:800; }
+    .stage-meta { position:absolute; left:9px; top:9px; z-index:3; background:rgba(10,21,35,.9);
+      color:#fff; border-radius:8px; padding:6px 10px; font-weight:800; }
+    .bbox { position:absolute; z-index:2; border:3px solid #ffd400; background:rgba(255,212,0,.14);
+      min-width:8px; min-height:8px; pointer-events:none; }
+    .bbox.tentative { border-color:#62d5ff; background:rgba(98,213,255,.15); }
+    .bbox.present { border-color:#00e28b; background:rgba(0,226,139,.15); }
+    .bbox.occluded { border-color:#ffae00; background:rgba(255,174,0,.17); border-style:dashed; }
+    .bbox.missing { border-color:#ff6767; background:rgba(255,103,103,.12); border-style:dotted; }
+    .bbox.ambiguous { border-color:#ffea00; background:rgba(255,234,0,.12); border-style:dashed; }
+    .bbox-label { position:absolute; left:-3px; top:var(--label-offset,-27px); white-space:nowrap; background:#101a28;
+      color:#fff; border:1px solid #fff; border-radius:5px; padding:2px 6px; font-size:14px; font-weight:900; }
+    .slot-outline { position:absolute; z-index:1; border:2px solid rgba(130,210,255,.82);
+      background:rgba(130,210,255,.08); min-height:0; border-radius:0; padding:0; }
+    .slot-outline[aria-pressed="true"], .slot-outline:hover, .slot-outline:focus-visible {
+      outline:4px solid #12c8ff; outline-offset:-6px; }
+    .slot-readout {text-align:center; font-size:18px; color:#123e6d; font-weight:750; margin:0 0 7px}
+    .stage-meta {pointer-events:none}
+    .slot-outline span { position:absolute; left:2px; top:2px; color:#e4f5ff; background:#183149;
+      padding:0 3px; border-radius:3px; font-size:12px; font-weight:900; }
+    .slot-outline.known { border-color:#00e28b; background:rgba(0,226,139,.08); }
+    .slot-outline.empty { border-color:#a6c4dd; background:rgba(166,196,221,.08); }
+    .slot-outline.unknown,.slot-outline.occluded { border-color:#ffae00; background:rgba(255,174,0,.09); }
+    .slot-outline.unobserved { border-color:#8898aa; border-style:dashed; background:transparent; }
+    .controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px; }
+    .timeline { flex:1 1 270px; display:flex; align-items:center; gap:9px; }
+    .timeline input { width:100%; accent-color:var(--accent); }
+    .frame-count { white-space:nowrap; font-weight:900; min-width:75px; }
+    .feed-error { min-height:30px; color:var(--bad); font-weight:800; margin-top:8px; overflow-wrap:anywhere; }
+    .kv { display:grid; grid-template-columns:max-content 1fr; gap:4px 11px; margin:0; }
+    .kv dt { color:var(--muted); font-weight:800; } .kv dd { margin:0; font-weight:800; overflow-wrap:anywhere; }
+    .tracks { display:grid; gap:8px; }
+    .track { border:1px solid var(--line); border-left:5px solid #8e9bad; border-radius:8px;
+      padding:8px 9px; background:#f9fbfd; }
+    .track.present { border-left-color:var(--good); } .track.occluded,.track.ambiguous { border-left-color:var(--warn); }
+    .track.missing { border-left-color:var(--bad); }
+    .track-head { display:flex; justify-content:space-between; gap:8px; font-weight:900; }
+    .track-evidence { color:var(--muted); font-size:15px; margin-top:4px; }
+    .empty { color:var(--muted); font-weight:700; }
+    .slots-panel { margin-top:12px; }
+    .slot-grid { display:grid; grid-template-columns:repeat(3,minmax(90px,1fr)); gap:7px; }
+    .slot { min-height:86px; border:2px solid var(--line); border-radius:8px; padding:6px 8px;
+      background:#f8fafc; position:relative; }
+    .slot strong { font-size:18px; } .slot-kind { font-size:14px; line-height:1.2; min-height:34px;
+      margin-top:2px; overflow-wrap:anywhere; }
+    .slot-status { display:inline-block; margin-top:4px; border-radius:4px; padding:1px 5px;
+      font-size:14px; font-weight:900; }
+    .slot.known { border-color:#72bf9a; background:var(--good-wash); }
+    .slot.known .slot-status { color:var(--good); background:#bdeed4; }
+    .slot.empty { border-color:#b3c5d8; background:#edf4fb; }
+    .slot.empty .slot-status { color:#25587c; background:#d7e8f7; }
+    .slot.unknown,.slot.occluded { border-color:#d2a65d; background:var(--warn-wash); }
+    .slot.unknown .slot-status,.slot.occluded .slot-status { color:var(--warn); background:#ffe2aa; }
+    .slot.unobserved { border-color:#a9b2bf; background:#e9edf2; }
+    .slot.unobserved .slot-status { color:#4a5665; background:#d5dce5; }
+    .changed { position:absolute; right:6px; top:5px; color:#9b3900; font-size:13px; font-weight:900; }
+    .events { display:grid; gap:6px; max-height:250px; overflow:auto; }
+    .event { border:1px solid var(--line); border-radius:7px; padding:6px 8px; background:#fbfcfe; font-size:15px; }
+    .event strong { color:var(--accent); } .event-detail { color:var(--muted); }
+    .file-row { display:flex; align-items:center; flex-wrap:wrap; gap:9px; margin-top:11px; }
+    .file-row input { max-width:100%; } .small { font-size:14px; color:var(--muted); }
+    footer { margin:16px 0 2px; color:var(--muted); font-size:13px; text-align:center;
+      border-top:1px solid var(--line); padding-top:8px; }
+    @media (max-width:900px) { .main-grid { grid-template-columns:1fr; } }
+    @media (max-width:530px) { .app { padding:9px; } .slot-grid { grid-template-columns:repeat(3,minmax(78px,1fr)); }
+      .slot { min-height:80px; padding:5px; } .slot-kind { font-size:13px; } }
+    [hidden], .feed-error:empty {display:none !important}
+    .app {max-width:1350px}
+    .main-grid {grid-template-columns:minmax(0,1.21fr) minmax(390px,1fr); align-items:start}
+    .stage {width:min(100%, max(380px, calc(112vh - 296px))); margin:auto}
+    .stage-meta {left:50%; transform:translateX(-50%); top:4px; font-size:14px; padding:3px 9px}
+    .event,.slot-kind,.slot-status,.track-evidence,.slot-outline span {font-size:16px}
+    .controls {margin:0 0 12px; gap:9px}
+    .timeline {flex:1 1 170px}
+    .timeline input {min-width:65px; min-height:36px}
+    .file-row {margin-top:16px}
+    .event-detail {font-size:18px; color:#133f66; font-weight:800; margin-top:4px}
+    .jumpbar {display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px}
+    .jumpbar button {background:#f3f7fc; color:#154576; border:1px solid #b4c8df; font-size:16px; padding:6px 10px}
+    .jumpbar button[aria-current="true"] {background:#124e92; color:white}
+    .slot-outline.changed-now {border:4px solid #ffdc49; box-shadow:0 0 0 2px #372a00 inset}
+    .stage .bbox-label {font-size:16px}
+    .arc-note {line-height:1.5; margin:0 0 12px; color:#653d00; font-weight:700}
+    #events .empty,.tracks .empty {font-size:16px; font-weight:500}
+    @media(max-width:900px){.main-grid{grid-template-columns:1fr}.stage{width:min(100%,630px)}}
+    @media(max-width:560px){.topbar,.badge-row{gap:7px}.controls{gap:5px}.controls button{padding:8px;font-size:15px}
+        .panel{padding:9px}.timeline{flex-basis:100%}.stage-meta{font-size:12px}
+        .stage .bbox-label{font-size:13px}.slot-kind,.slot-status{font-size:15px}}
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div><h1 id="title">Flex 动态世界模型</h1>
+        <div class="subtitle">仅读取本地图片 · 不测高度，不控制设备</div></div>
+      <div class="badge-row" aria-live="polite">
+        <span id="quality" class="quality uncertain">尚未读取</span>
+        <span id="source" class="source">来源：—</span>
+        <span id="live-state" class="badge">离线回放</span>
+      </div>
+    </header>
+        <div class="controls panel">
+          <button id="prev" type="button">◀ 上一帧</button>
+          <button id="play" type="button" class="primary">▶ 播放</button>
+          <button id="next" type="button">下一帧 ▶</button>
+          <div class="timeline"><input id="timeline" type="range" min="0" max="0" value="0" step="1" aria-label="回放时间轴">
+            <span id="frame-count" class="frame-count">0 / 0</span></div>
+          <button id="refresh" type="button">刷新</button>
+          <button id="pause-live" type="button">暂停自动刷新</button>
+        </div>
+    <section class="main-grid">
+      <div class="panel">
+        <div id="slot-readout" class="slot-readout" aria-live="polite">点图中的格位，查看它的状态</div>
+        <div id="stage" class="stage">
+          <img id="frame-image" alt="当前帧俯视图" hidden>
+          <div id="stage-placeholder" class="stage-placeholder">没有可显示的实拍或合成图像</div>
+          <div id="stage-meta" class="stage-meta">等待帧</div>
+          <div id="slot-overlays"></div><div id="boxes" aria-hidden="true"></div>
+        </div>
+      </div>
+      <div>
+        <section class="panel"><h2>跳到变化帧</h2>
+          <div class="jumpbar" id="jumpbar"></div>
+          <div id="events" class="events" aria-live="polite"></div>
+        </section>
+        <section class="panel" style="margin-top:12px"><h2>陌生物体跟踪</h2>
+          <div id="tracks" class="tracks"></div></section>
+        <section class="panel" style="margin-top:12px"><h2>画面状态</h2>
+          <div id="arc-note" class="arc-note" hidden>旧机位仅比对轮廓，移动方向为推测，物体身份未核实。</div>
+          <dl class="kv"><dt>原帧序号</dt><dd id="seq">—</dd><dt>相对时间</dt><dd id="time">—</dd>
+          <dt>质量</dt><dd id="reason">—</dd><dt>计算耗时</dt><dd id="elapsed">—</dd>
+          <dt>更新</dt><dd id="expiry">—</dd></dl>
+        </section>
+      </div>
+    </section>
+    <section class="panel slots-panel"><h2><span id="slot-summary">格位详情</span> <span class="small">绿色仅表示“已观察到的识别结果”，不表示可通行</span></h2>
+      <div id="slots" class="slot-grid"></div></section>
+    <div class="file-row"><label for="json-file">打开本地 JSON 记录</label>
+      <input id="json-file" type="file" accept=".json,application/json">
+      <button id="reset" type="button" hidden>返回原始回放</button>
+    </div>
+    <div id="feed-error" class="feed-error" role="status" aria-live="polite"></div>
+    <footer>Gao, Yuan et al. “Autonomous Liquid-handling Robotics Scripting for Accessible and Responsible Protein Engineering.” bioRxiv, 2025. DOI 10.1101/2025.09.30.679666</footer>
+  </main>
+  <script>
+  (function () {
+    "use strict";
+    var boot = __PAYLOAD__;
+    var slotOrder = ["A1","A2","A3","B1","B2","B3","C1","C2","C3","D1","D2","D3"];
+    var state = { payload:{title:"Flex 动态世界模型",live:false,frames:[],generated_at:0},
+      frames:[], index:0, playing:false, livePaused:false, lastLoadedAt:Date.now()/1000 };
+    var labels = { known:"已识别",empty:"视觉空",unknown:"未知",occluded:"被遮挡",
+      unobserved:"未观测",tentative:"暂定",present:"在场",missing:"暂缺",ambiguous:"歧义",
+      appeared:"出现",moved:"移动",removed:"移除",returned:"返回",slot_changed:"占用变化",quality:"质量变化" };
+    var sourceLabels = { synthetic:"合成",archive:"历史存档",observation:"本地文件" };
+    var boxColors = { tentative:"tentative",present:"present",occluded:"occluded",missing:"missing",ambiguous:"ambiguous" };
+
+    function esc(value) {
+      return String(value == null ? "" : value).replace(/[&<>"']/g, function (ch) {
+        return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch];
+      });
+    }
+    function num(value, fallback) {
+      var n = Number(value);
+      return Number.isFinite(n) ? n : (fallback || 0);
+    }
+    function integer(value, fallback) { return Math.max(0, Math.floor(num(value, fallback || 0))); }
+    function bbox(value) {
+      if (!Array.isArray(value) || value.length !== 4) return [0,0,0,0];
+      return value.map(function (item) { return integer(item, 0); });
+    }
+    function imageData(value) {
+      if (typeof value !== "string" || value.indexOf("data:image/") !== 0) return null;
+      var comma = value.indexOf(",");
+      if (comma < 0 || value.slice(0, comma).indexOf(";base64") < 0) return null;
+      return value.length <= 12000000 ? value : null;
+    }
+    function cleanSlot(raw) {
+      raw = raw && typeof raw === "object" ? raw : {};
+      var status = String(raw.status || "unobserved");
+      if (["known","empty","unknown","occluded","unobserved"].indexOf(status) < 0) status = "unknown";
+      return { kind:String(raw.kind || "unknown").slice(0,120), status:status, changed:Boolean(raw.changed) };
+    }
+    function cleanSide(raw) {
+      if (Array.isArray(raw)) return raw.map(String).filter(function (s) { return slotOrder.indexOf(s) >= 0; });
+      if (typeof raw === "string") return raw.slice(0,120);
+      if (!raw || typeof raw !== "object") return null;
+      var result = {};
+      slotOrder.forEach(function (slot) { if (Object.prototype.hasOwnProperty.call(raw, slot)) result[slot] = cleanSlot(raw[slot]); });
+      return result;
+    }
+    function cleanFrame(raw, index) {
+      raw = raw && typeof raw === "object" ? raw : {};
+      var quality = String(raw.quality || "invalid");
+      if (["ok","occluded","invalid","stale"].indexOf(quality) < 0) quality = "invalid";
+      var source = String(raw.source || "archive");
+      if (["synthetic","archive","observation"].indexOf(source) < 0) source = "archive";
+      var slots = {};
+      slotOrder.forEach(function (slot) { slots[slot] = cleanSlot(raw.slots && raw.slots[slot]); });
+      var tracks = Array.isArray(raw.tracks) ? raw.tracks : [];
+      tracks = tracks.map(function (track) {
+        if (!track || typeof track !== "object" || !String(track.id || "").trim()) return null;
+        var status = String(track.status || "ambiguous");
+        if (["tentative","present","occluded","missing","ambiguous"].indexOf(status) < 0) status = "ambiguous";
+        return { id:String(track.id).slice(0,120), bbox:bbox(track.bbox),
+          slots:Array.isArray(track.slots) ? track.slots.map(String).filter(function (s) { return slotOrder.indexOf(s) >= 0; }) : [],
+          status:status, last_seen:integer(track.last_seen,0), score:Math.max(0,Math.min(1,num(track.score,0))) };
+      }).filter(Boolean);
+      var events = Array.isArray(raw.events) ? raw.events : [];
+      events = events.map(function (event) {
+        if (!event || typeof event !== "object") return null;
+        var type = String(event.type || "ambiguous");
+        if (["appeared","moved","occluded","removed","returned","ambiguous","slot_changed","quality"].indexOf(type) < 0) type = "ambiguous";
+        return { type:type, id:String(event.id || "").slice(0,120),
+          slots:Array.isArray(event.slots) ? event.slots.map(String).filter(function (s) { return slotOrder.indexOf(s) >= 0; }) : [],
+          from_slots:Array.isArray(event.from_slots) ? event.from_slots.map(String).filter(function (s) { return slotOrder.indexOf(s) >= 0; }) : [],
+          before:cleanSide(event.before), after:cleanSide(event.after), detail:String(event.detail || "").slice(0,240) };
+      }).filter(Boolean);
+      var captured = num(raw.captured_at,0);
+      return { seq:integer(raw.seq,index), t:Math.max(0,num(raw.t,index)),
+        captured_at:captured > 0 ? captured : null, stale_after:Math.max(.5,Math.min(86400,num(raw.stale_after,15))),
+        coarse:raw.geometry === "coarse_archive_only", source:source, image:imageData(raw.image), quality:quality, reason:String(raw.reason || "").slice(0,240),
+        tracks:tracks, slots:slots, events:events, elapsed_ms:Math.max(0,num(raw.elapsed_ms,0)) };
+    }
+    function cleanPayload(raw) {
+      var frames;
+      if (Array.isArray(raw)) frames = raw;
+      else if (raw && Array.isArray(raw.frames)) frames = raw.frames;
+      else if (raw && typeof raw === "object" &&
+        (Object.prototype.hasOwnProperty.call(raw, "seq") ||
+         Object.prototype.hasOwnProperty.call(raw, "slots") ||
+         Object.prototype.hasOwnProperty.call(raw, "tracks"))) frames = [raw];
+      else frames = [];
+      return { title:String(raw && !Array.isArray(raw) && raw.title ? raw.title : "Flex 动态世界模型").slice(0,200),
+        live:Boolean(raw && !Array.isArray(raw) && raw.live), generated_at:num(raw && !Array.isArray(raw) ? raw.generated_at : 0,0),
+        slot_positions:raw && !Array.isArray(raw) && raw.slot_positions ? raw.slot_positions : {},
+        frames:frames.map(cleanFrame) };
+    }
+    function kindText(slot) {
+      if (slot.status === "empty") return "视觉空";
+      if (slot.status === "unknown") return "物体未识别";
+      if (slot.status === "occluded") return "被遮挡，无法判断";
+      if (slot.status === "unobserved") return "未观测";
+      if (slot.kind === "tiprack_black_twin") return "黑色架（型号未分）";
+      if (!slot.kind || slot.kind === "unknown") return "已识别但型号未知";
+      return ({magneticBlockV1:"磁力模块",reservoir_12:"储液槽",tube_rack_24:"管架"})[slot.kind] || slot.kind;
+    }
+    function statusText(status) { return labels[status] || "未知状态"; }
+    function freshness(frame) {
+      if (!state.payload.live) return { stale:false, age:0, limit:0, text:"回放记录" };
+      var now = Date.now() / 1000;
+      var stamp = frame && frame.captured_at ? frame.captured_at : 0;
+      var age = stamp > 0 ? Math.max(0, now - stamp) : 0;
+      var limit = frame && frame.stale_after ? frame.stale_after : 15;
+      if (stamp <= 0 || stamp > now+1) return { stale:true, age:0, limit:limit, text:"未收到有效时间戳" };
+      return { stale:age > limit, age:age, limit:limit,
+        text:age > limit ? "已过期（" + age.toFixed(1) + " 秒未更新）" : "新鲜（" + age.toFixed(1) + " 秒前）" };
+    }
+    function qualityInfo(frame) {
+      if (!frame) return { cls:"uncertain", text:"尚未读取" };
+      if (frame.quality === "ok") return { cls:"ok", text:"画面可读" };
+      if (frame.quality === "stale") return { cls:"uncertain", text:"数据已过期 · 不可判断" };
+      if (frame.quality === "occluded") return { cls:"uncertain", text:"画面被遮挡 · 不可判断" };
+      return { cls:"bad", text:"证据无效 · 不可判断" };
+    }
+    function setText(id, text) { var node = document.getElementById(id); if (node) node.textContent = text; }
+    var selectionKey = "flex-slot:" + location.pathname;
+    var selectedSlot = "";
+    try { selectedSlot = sessionStorage.getItem(selectionKey) || ""; } catch(ignore) {}
+    function showSelected(frame) {
+      var text = "点图中的格位，查看它的状态";
+      if (frame && slotOrder.includes(selectedSlot)) {
+        text = selectedSlot + " · " + (freshness(frame).stale || frame.quality !== "ok"
+          ? "暂时无法判断" : kindText(frame.slots[selectedSlot]));
+      }
+      setText("slot-readout", text);
+    }
+    function renderSlotOverlays(frame) {
+      showSelected(frame);
+      var root = document.getElementById("slot-overlays");
+      root.innerHTML = "";
+      slotOrder.forEach(function (slotName) {
+        var slot = frame ? frame.slots[slotName] : cleanSlot(null);
+        var p = state.payload.slot_positions && state.payload.slot_positions[slotName];
+        if (!p) return;
+        var node = document.createElement("button");
+        node.type = "button";
+        node.setAttribute("aria-label", "查看 " + slotName);
+        node.setAttribute("aria-pressed", String(selectedSlot === slotName));
+        node.addEventListener("click", function(){
+          selectedSlot = selectedSlot === slotName ? "" : slotName;
+          try { sessionStorage.setItem(selectionKey, selectedSlot); } catch(ignore) {}
+          root.querySelectorAll("button").forEach(function(b){
+            b.setAttribute("aria-pressed", String(b === node && !!selectedSlot));
+          });
+          showSelected(frame);
+        });
+        node.className = "slot-outline " + slot.status + (slot.changed && frame.quality === "ok" ? " changed-now" : "");
+        node.style.left = num(p.left,0) + "%"; node.style.top = num(p.top,0) + "%";
+        node.style.width = num(p.width, 28.1) + "%"; node.style.height = num(p.height, 21.1) + "%";
+        node.innerHTML = "<span>" + esc(slotName) + "</span>";
+        root.appendChild(node);
+      });
+    }
+    function renderBoxes(frame) {
+      var root = document.getElementById("boxes");
+      root.innerHTML = "";
+      (frame ? frame.tracks : []).forEach(function (track) {
+        var box = bbox(track.bbox);
+        var node = document.createElement("div");
+        node.className = "bbox " + (boxColors[track.status] || "ambiguous");
+        node.style.left = Math.min(100, box[0] / 912 * 100) + "%";
+        node.style.top = Math.min(100, box[1] / 814 * 100) + "%";
+        node.style.width = Math.min(100, box[2] / 912 * 100) + "%";
+        node.style.height = Math.min(100, box[3] / 814 * 100) + "%";
+        if (box[1] < 70) node.style.setProperty("--label-offset","4px");
+        node.innerHTML = '<span class="bbox-label">'  + esc(track.id) + " · " + esc(statusText(track.status)) + "</span>";
+        root.appendChild(node);
+      });
+    }
+    function renderSlots(frame) {
+      var root = document.getElementById("slots");
+      var changes = frame ? slotOrder.filter(function(s){return frame.slots[s].changed;}).length : 0;
+      var comparable = frame && frame.quality === "ok" && !freshness(frame).stale;
+      var summary = frame && frame.coarse ? "格位详情 · 旧机位粗略定位" : "格位详情 · 本帧变化 " + changes + " 格";
+      setText("slot-summary", comparable ? summary : "格位详情 · 暂时无法判断");
+      root.innerHTML = "";
+      slotOrder.forEach(function (slotName) {
+        var slot = frame ? frame.slots[slotName] : cleanSlot(null);
+        var node = document.createElement("div");
+        node.className = "slot " + slot.status;
+        node.innerHTML = "<strong>" + slotName + "</strong>" +
+          (slot.changed ? '<span class="changed">有变化</span>' : "") +
+          '<div class="slot-kind">' + esc(kindText(slot)) + '</div>' +
+          '<span class="slot-status">' + esc(statusText(slot.status)) + "</span>";
+        root.appendChild(node);
+      });
+    }
+    function renderTracks(frame) {
+      var root = document.getElementById("tracks");
+      root.innerHTML = "";
+      if (!frame || !frame.tracks.length) {
+        root.innerHTML = '<div class="empty">这一帧没有额外目标。</div>';
+        return;
+      }
+      frame.tracks.forEach(function (track) {
+        var node = document.createElement("div");
+        node.className = "track " + track.status;
+        var slots = track.slots.length ? track.slots.join("、") : "未绑定格位";
+        node.innerHTML = '<div class="track-head"><span>' + esc(track.id) + '</span><span>' +
+          esc(statusText(track.status)) + '</span></div><div class="track-evidence">涉及格位 ' + esc(slots) +
+          ' · 最近一次看见在第 ' + (track.last_seen + 1) + ' 帧</div>';
+        root.appendChild(node);
+      });
+    }
+    function sideText(value) {
+      if (Array.isArray(value)) return value.join("、");
+      if (typeof value === "string") {
+        var named = { empty:"视觉空", unknown:"未知", occluded:"被遮挡", unobserved:"未观测",
+          tiprack_black_twin:"黑色架（型号未分）" };
+        return named[value] || value;
+      }
+      if (!value || typeof value !== "object") return "";
+      return Object.keys(value).map(function (slot) {
+        var item = value[slot] || {};
+        return slot + "=" + statusText(item.status || "unknown");
+      }).join("、");
+    }
+    function renderEvents(frame) {
+      var root = document.getElementById("events");
+      root.innerHTML = "";
+      if (!frame || !frame.events.length) {
+        root.innerHTML = '<div class="empty">这一帧没有新增事件。</div>';
+        return;
+      }
+      frame.events.forEach(function (event) {
+        var node = document.createElement("div");
+        node.className = "event";
+        var who = event.id && event.id !== "view" && event.id !== "None" ? " · " + event.id : "";
+        var slots = event.slots.length && event.type !== "slot_changed" ? " · 目标格 " + event.slots.join("、") : "";
+        var from = event.from_slots && event.from_slots.length ? " · 来自格位 " + event.from_slots.join("、") : "";
+        var transition = "";
+        if (event.before || event.after) {
+          transition = '<div class="event-detail">变化前：' + esc(sideText(event.before)) +
+            ' → 变化后：' + esc(sideText(event.after)) + "</div>";
+        }
+        node.innerHTML = "<strong>" + esc(labels[event.type] || event.type) + "</strong>" +
+          esc(who + slots + from) + transition +
+          (event.detail ? '<div class="event-detail">' + esc(event.detail) + "</div>" : "");
+        root.appendChild(node);
+      });
+    }
+    function renderExpiry(frame) {
+      var item = freshness(frame);
+      var text = frame && frame.quality === "stale" ? describe(frame) : item.text;
+      if (state.payload.live && state.livePaused) text += " · 自动刷新已暂停";
+      setText("expiry", text);
+      if (item.stale && frame && frame.quality !== "stale") {
+        setText("reason", "已失去更新，请勿采用旧画面");
+        setText("slot-summary", "格位详情 · 暂时无法判断");
+        showSelected(frame);
+        document.getElementById("quality").className = "quality uncertain";
+        setText("quality", "数据已过期 · 不可判断");
+      }
+    }
+    function describe(frame) {
+      var phrases = {stable:"画面稳定", moving_object:"出现局部变化", registered_jitter:"已校正轻微抖动",
+        new_or_moved_object:"发现变化区域",localized_multi_region_change:"多处出现变化", illumination_shift:"画面亮度变化",
+        archive_edge_comparison:"旧机位轮廓比对",large_foreground:"大面积遮挡",large_low_texture_change:"大面积遮挡",
+        unstable_view:"轮廓不稳定", waiting_for_frames:"等待新顶视图",feed_stale:"未收到新图",
+        feed_invalid:"输入无效", low_texture_frame:"画面细节不足",unreadable_frame:"文件无法解码",
+        watch_stopped:"已结束观察", "recalibrate camera":"相机偏移过大", "inconsistent deck motion":"无法对齐台面",
+        "tracking lost":"缺少定位特征"};
+      return phrases[frame.reason] || (frame.quality === "ok" ? "画面可读" : "无法判断");
+    }
+    function renderChanges() {
+      var root = document.getElementById("jumpbar");
+      root.replaceChildren();
+      state.frames.forEach(function (f, n) {
+        if (!f.events.length) return;
+        var action = f.events.find(function(e){return e.type === "moved";}) || f.events[0];
+        var slots = f.events.filter(function(e){return e.type === "slot_changed";});
+        var from = slots.find(function(e){return e.after === "empty";});
+        var to = slots.find(function(e){return e.before === "empty";});
+        var label = labels[action.type] || "变化";
+        if (slots.length === 2 && from && to && from.before === to.after) {
+          label = from.slots.join("、") + " → " + to.slots.join("、");
+        } else if (action.type === "moved" && action.from_slots.length) {
+          label = (f.coarse ? "疑似 " : "") + action.from_slots.join("、") + " → " + action.slots.join("、");
+        }
+        var b = document.createElement("button");
+        b.textContent = "第" + (f.seq + 1) + "帧 " + label;
+        b.setAttribute("aria-current", String(n === state.index));
+        b.addEventListener("click",function(){updateUserIndex(n);});
+        root.appendChild(b);
+      });
+      if (!root.childElementCount) root.textContent = "这段记录还没有变化事件";
+    }
+    function render() {
+      var frame = state.frames[state.index] || null;
+      var info = qualityInfo(frame);
+      var quality = document.getElementById("quality");
+      quality.className = "quality " + info.cls;
+      quality.textContent = info.text;
+      setText("title", state.payload.title || "Flex 动态世界模型");
+      document.getElementById("arc-note").hidden = !(frame && frame.coarse);
+      document.getElementById("pause-live").hidden = !state.payload.live;
+      document.getElementById("refresh").hidden = !state.payload.live;
+      document.getElementById("play").disabled = state.frames.length < 2;
+      renderChanges();
+      document.title = state.payload.title || "Flex 动态世界模型";
+      setText("source", "来源：" + (frame ? (sourceLabels[frame.source] || frame.source) : "—"));
+      setText("live-state", state.payload.live ? (state.livePaused ? "已暂停更新" : "自动更新") : "离线回放");
+      setText("seq", frame ? String(frame.seq + 1) : "—");
+      setText("time", frame ? frame.t.toFixed(3) + " 秒" : "—");
+      setText("reason", frame ? describe(frame) : "—");
+      setText("elapsed", frame ? frame.elapsed_ms.toFixed(1) + " ms" : "—");
+      setText("frame-count", state.frames.length ? (state.index + 1) + " / " + state.frames.length : "0 / 0");
+      var slider = document.getElementById("timeline");
+      slider.max = String(Math.max(0, state.frames.length - 1));
+      slider.value = String(state.index); slider.disabled = !state.frames.length;
+      document.getElementById("prev").disabled = state.index <= 0;
+      document.getElementById("next").disabled = !state.frames.length || state.index >= state.frames.length - 1;
+      var image = document.getElementById("frame-image");
+      var placeholder = document.getElementById("stage-placeholder");
+      if (frame && frame.image) {
+        image.src = frame.image; image.hidden = false; placeholder.hidden = true;
+      } else {
+        image.removeAttribute("src"); image.hidden = true; placeholder.hidden = false;
+        placeholder.textContent = frame ? "当前帧没有有效内嵌图像（仍保留文字证据）" : "没有可显示的实拍或合成图像";
+      }
+      setText("stage-meta", frame ? ("第 " + (frame.seq+1) + " 帧") : "等待帧");
+      renderSlotOverlays(frame); renderBoxes(frame); renderSlots(frame); renderTracks(frame); renderEvents(frame); renderExpiry(frame);
+    }
+    function updateUserIndex(next) {
+      stopPlayback();
+      if(state.payload.live){
+        state.livePaused = true;
+        setText("pause-live","恢复自动刷新");
+      }
+      setIndex(next);
+    }
+    function setIndex(next) {
+      if (!state.frames.length) { state.index = 0; render(); return; }
+      state.index = Math.max(0, Math.min(state.frames.length - 1, next));
+      render();
+    }
+    function stopPlayback(){
+      state.playing = false;
+      window.clearInterval(state.playTimer);
+      setText("play","▶ 播放");
+    }
+    function togglePlay() {
+      if (state.frames.length < 2) return;
+      if (!state.playing && state.index === state.frames.length - 1) setIndex(0);
+      state.playing = !state.playing;
+      setText("play", state.playing ? "❚❚ 暂停" : "▶ 播放");
+      window.clearInterval(state.playTimer);
+      if (!state.playing) return;
+      state.playTimer = window.setInterval(function () {
+        if (state.index >= state.frames.length - 1) {
+          state.playing = false; setText("play", "▶ 播放"); window.clearInterval(state.playTimer); return;
+        }
+        setIndex(state.index + 1);
+      }, 700);
+    }
+    function reloadPage() {
+      try { sessionStorage.setItem("flex-viewer-index:" + location.pathname, String(state.index)); } catch (ignore) {}
+      window.location.reload();
+    }
+    function checkExpiry() {
+      var frame = state.frames[state.index] || null;
+      renderExpiry(frame);
+      if (state.payload.live && !state.livePaused && !state.playing && Date.now() / 1000 - state.lastLoadedAt >= Math.min(2, (frame ? frame.stale_after : 8) / 3)) reloadPage();
+    }
+    function loadPayload(raw, fromFile) {
+      var next;
+      try { next = cleanPayload(raw); }
+      catch (error) {
+        setText("feed-error", "读取失败，已保留当前回放。" + error.message); return false;
+      }
+      if (fromFile && (!next.frames.length || !next.frames.some(function(f){return f.image || f.tracks.length || f.events.length || f.quality === "ok";}))) {
+        setText("feed-error", "没有可回放的画面或状态，已保留当前记录。"); return false;
+      }
+      stopPlayback();
+      document.getElementById("reset").hidden = !fromFile;
+      if (fromFile) next.slot_positions = boot.slot_positions;
+      state.payload = next; state.frames = next.frames; state.index = 0; state.lastLoadedAt = Date.now() / 1000;
+      if (fromFile) state.payload.live = false;
+      setText("feed-error", state.frames.length ? "" : "没有可用帧，台面情况未知。");
+      render(); return true;
+    }
+    document.getElementById("reset").addEventListener("click", function () {
+      if(boot.live) return reloadPage();
+      loadPayload(boot, false);
+    });
+    document.getElementById("prev").addEventListener("click", function () { updateUserIndex(state.index - 1); });
+    document.getElementById("next").addEventListener("click", function () { updateUserIndex(state.index + 1); });
+    document.getElementById("play").addEventListener("click", togglePlay);
+    document.getElementById("refresh").addEventListener("click", reloadPage);
+    document.getElementById("timeline").addEventListener("input", function (event) {
+      updateUserIndex(integer(event.target.value, 0));
+    });
+    document.getElementById("pause-live").addEventListener("click", function () {
+      if(state.livePaused){reloadPage(); return;}
+      state.livePaused = true;
+      document.getElementById("pause-live").textContent = state.livePaused ? "恢复自动刷新" : "暂停自动刷新";
+      render();
+    });
+    document.getElementById("json-file").addEventListener("change", function (event) {
+      var file = event.target.files && event.target.files[0];
+      if (!file) return;
+      event.target.value = "";
+      var reader = new FileReader();
+      reader.onerror = function () { setText("feed-error", "读取失败，已保留当前回放。"); };
+      reader.onload = function () {
+        try { loadPayload(JSON.parse(String(reader.result)), true); }
+        catch (error) { setText("feed-error", "JSON 无效，已保留当前回放。" + error.message); }
+      };
+      reader.readAsText(file);
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.target && (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA")) return;
+      if (event.key === "ArrowLeft") { event.preventDefault(); updateUserIndex(state.index - 1); }
+      if (event.key === "ArrowRight") { event.preventDefault(); updateUserIndex(state.index + 1); }
+      if (event.key === " ") { event.preventDefault(); togglePlay(); }
+    });
+    var savedIndex = 0;
+    try { savedIndex = integer(sessionStorage.getItem("flex-viewer-index:" + location.pathname), 0); } catch (ignore) {}
+    loadPayload(boot, false);
+    if (state.frames.length) {
+      setIndex(state.payload.live ? state.frames.length - 1 : Math.min(savedIndex, state.frames.length - 1));
+    }
+    state.lastLoadedAt = Date.now() / 1000;
+    state.timer = window.setInterval(checkExpiry, 250);
+    window.FlexDynamicViewer = { state:state, refresh:render, load:loadPayload };
+  }());
+  </script>
+</body>
+</html>
