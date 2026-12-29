@@ -32,6 +32,15 @@ def read_frame(path):
         return None
 
 
+def _reference(path, space="top"):
+    image = read_frame(path)
+    if image is None:
+        raise ValueError(f"基准照片不完整或无法读取，请检查 {Path(path).name}")
+    if space == "top" and image.shape[:2] != (960, 1280):
+        raise ValueError(f"顶视基准图需要 1280 × 960 像素，请检查 {Path(path).name}")
+    return image
+
+
 def _atomic(path, write):
     with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
         tmp = Path(handle.name)
@@ -65,9 +74,10 @@ class Report:
         self.frames.append(frame)
         if self.first is None:
             self.first = frame
-        if any(e["type"] in ("appeared", "moved", "removed", "slot_changed") for e in frame.get("events", [])):
+        if (any(e["type"] in ("appeared", "moved", "removed", "slot_changed") for e in frame.get("events", []))
+                or frame.get("multi", {}).get("changed")):
             self.highlights.append(frame)
-        entry = {k: v for k, v in frame.items() if k != "image"}
+        entry = {k: v for k, v in frame.items() if k not in ("image", "views")}
         with self.log.open("a", encoding="utf-8") as out:
             out.write(_json(entry) + "\n")
         if self.live:
@@ -84,16 +94,19 @@ class Report:
         _atomic(self.out / "index.html", lambda p: render_report(frames, p, live=self.live))
 
 
-def replay(paths, out, *, reference=None, interval=1.0, space="top", archive_corners=None):
+def replay(paths, out, *, reference=None, interval=1.0, space="top", archive_corners=None, paired=None):
     """Respect input order. File mtimes may be from unrelated archive copies."""
     if not paths or not math.isfinite(interval) or interval <= 0:
         raise ValueError("supply frames and a positive playback interval")
-    world = World(read_frame(reference or paths[0]), space=space, source="archive", archive_corners=archive_corners)
+    world = World(_reference(reference or paths[0], space), space=space, source="archive", archive_corners=archive_corners)
     report = Report(out)
     for i, path in enumerate(paths):
         if not Path(path).is_file():
             raise ValueError("file not found " + str(path))
-        frame = world.observe(read_frame(path), seq=i, t=i * interval)
+        top = read_frame(path)
+        frame = world.observe(top, seq=i, t=i * interval)
+        if paired is not None:
+            paired.attach(frame, path, top)
         frame["file"] = Path(path).name
         report.add(frame)
     report.publish()
@@ -103,12 +116,13 @@ def replay(paths, out, *, reference=None, interval=1.0, space="top", archive_cor
 class Inbox:
     """Read fresh, settled frames. Replayed pixels cannot reset the freshness timer."""
 
-    def __init__(self, world, folder, *, started, stale_after=8.0, pattern="*-top.jpg"):
+    def __init__(self, world, folder, *, started, stale_after=8.0, pattern="*-top.jpg", paired=None):
         if stale_after < 0.5 or not math.isfinite(stale_after):
             raise ValueError("stale_after must be at least 0.5 seconds")
         if "/" in pattern or not pattern or "**" in pattern:
             raise ValueError("use a filename pattern inside the inbox")
         self.world = world
+        self.paired = paired
         self.folder, self.pattern = Path(folder), pattern
         self.folder.mkdir(exist_ok=True, parents=True)
         self.started = self.watermark = self.last_poll = started
@@ -126,6 +140,8 @@ class Inbox:
             for event in item["events"]:
                 if event["type"] == "quality":
                     event["reason"] = reason
+        if self.paired is not None and frame is None:
+            self.paired.unavailable(item)
         return item
 
     def poll(self, now):
@@ -151,7 +167,9 @@ class Inbox:
                 continue
             marker = info.st_mtime_ns, info.st_size
             current[path] = marker
-            if self.pending.get(path) == marker:
+            # Leave a short grace period for the two other files and timing.
+            settled = self.paired is None or now - stamp >= min(.45, self.stale_after / 2)
+            if settled and self.pending.get(path) == marker:
                 ready.append((stamp, path))
         self.pending = current
         # Use the newest settled frame. Never let a backlog masquerade as live video.
@@ -172,6 +190,8 @@ class Inbox:
                 self.last_pixels, self.last_time = digest, stamp
                 item = self._emit(now, frame, captured=stamp)
                 item["file"] = path.name
+                if self.paired is not None:
+                    self.paired.attach(item, path, frame, now=now, since=self.started, fresh=self.stale_after)
                 return item
         if self.last_time is None or now - self.last_time >= self.stale_after:
             if self.world.quality != "stale":
@@ -180,14 +200,14 @@ class Inbox:
         return None
 
 
-def watch(reference, inbox, out, *, pattern="*-top.jpg", stale_after=8.0, duration=None, open_page=False):
+def watch(reference, inbox, out, *, pattern="*-top.jpg", stale_after=8.0, duration=None, open_page=False, paired=None):
     if duration is not None and (duration <= 0 or not math.isfinite(duration)):
         raise ValueError("duration must be positive")
-    world = World(read_frame(reference), source="observation")
+    world = World(_reference(reference), source="observation")
     report = Report(out, live=True, window=12)
     start = time.time()
     since = time.monotonic()
-    stream = Inbox(world, inbox, started=start, stale_after=stale_after, pattern=pattern)
+    stream = Inbox(world, inbox, started=start, stale_after=stale_after, pattern=pattern, paired=paired)
     report.add(stream.poll(start))
     print("等待新顶视图", Path(inbox).resolve(), pattern, flush=True)
     print((report.out / "index.html").resolve(), flush=True)

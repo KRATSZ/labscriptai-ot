@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from verify.dynamic.viewer import SLOT_ORDER, normalise_frame, normalise_frames, render_report
+from verify.dynamic.viewer import SLOT_ORDER, VIEW_ORDER, normalise_frame, normalise_frames, render_report
 
 
 def test_normalise_frame_keeps_uncertainty_and_transition_evidence():
@@ -103,3 +103,108 @@ def test_normalise_frames_accepts_bundle_and_invalid_input_becomes_empty():
     assert normalise_frames({"seq": 7, "quality": "ok"})[0]["seq"] == 7
     assert normalise_frames(None) == []
     assert normalise_frames("not a frame list") == []
+
+
+def test_normalise_frame_keeps_safe_multi_view_identity_and_relative_height():
+    frame = normalise_frame(
+        {
+            "quality": "ok",
+            "views": {
+                "top": "data:image/jpeg;base64,ZmFrZQ==",
+                "front": "https://example.invalid/front.jpg",
+                "not-a-camera": "data:image/jpeg;base64,ZmFrZQ==",
+            },
+            "multi": {
+                "label": "磁力模块",
+                "reason": "height_estimated",
+                "message": "看起来是磁力模块",
+                "views": ["top", "front", "top", "bad"],
+                "slot": "C2",
+                "height_mm": None,
+                "approx_height_mm": 86,
+                "uncertainty_mm": 4.5,
+                "timing": "verified",
+                "timing_source": "frames.jsonl",
+                "skew_ms": 12,
+                "calibration": "relative_only",
+                "method": "relative silhouette",
+                "boxes": {"top": [-0.1, 0.2, 1.4, 0.5], "front": ["bad", 0, 1, 1]},
+            },
+        }
+    )
+
+    assert set(frame["views"]) == {"top"}
+    assert frame["multi"]["label"] == "磁力模块"
+    assert frame["multi"]["views"] == ["top", "front"]
+    assert frame["multi"]["slot"] == "C2"
+    assert frame["multi"]["height_mm"] is None
+    assert frame["multi"]["approx_height_mm"] == 86.0
+    assert frame["multi"]["uncertainty_mm"] == 4.5
+    assert frame["multi"]["timing"] == "verified"
+    assert frame["multi"]["timing_source"] == "frames.jsonl"
+    assert frame["multi"]["calibration"] == "relative_only"
+    assert frame["multi"]["boxes"]["top"] == [0.0, 0.2, 1.0, 0.5]
+    assert "front" not in frame["multi"]["boxes"]
+
+
+def test_malformed_multi_evidence_fails_closed_to_unknown_states():
+    frame = normalise_frame(
+        {
+            "views": {"top": "data:image/jpeg;base64,ZmFrZQ=="},
+            "multi": {
+                "label": [],
+                "reason": "中文原因",
+                "message": None,
+                "slot": "not-a-slot",
+                "height_mm": float("nan"),
+                "approx_height_mm": -3,
+                "uncertainty_mm": True,
+                "timing": "bad",
+                "skew_ms": "Infinity",
+                "calibration": "bad",
+                "boxes": {"top": [0, 1, 2]},
+            },
+        }
+    )
+
+    multi = frame["multi"]
+    assert multi["label"] == "未知"
+    assert multi["reason"] == "unknown"
+    assert multi["message"] == "无法判断"
+    assert multi["views"] == []
+    assert multi["slot"] == "unknown"
+    assert multi["height_mm"] is None and multi["approx_height_mm"] is None
+    assert multi["uncertainty_mm"] is None and multi["skew_ms"] is None
+    assert multi["timing"] == "unverified"
+    assert multi["calibration"] == "uncalibrated"
+    assert multi["boxes"] == {}
+
+
+def test_render_report_contains_offline_multi_view_controls_and_safe_wording(tmp_path):
+    out = render_report(
+        [{
+            "seq": 2,
+            "quality": "ok",
+            "views": {view: "data:image/jpeg;base64,ZmFrZQ==" for view in VIEW_ORDER},
+            "multi": {
+                "label": "未知",
+                "reason": "relative_height",
+                "message": "请对照三路原图",
+                "views": list(VIEW_ORDER),
+                "slot": "C2",
+                "approx_height_mm": 86,
+                "timing": "unverified",
+                "calibration": "relative_only",
+                "boxes": {view: [0.1, 0.2, 0.3, 0.4] for view in VIEW_ORDER},
+            },
+        }],
+        tmp_path / "multi.html",
+    )
+    text = Path(out).read_text(encoding="utf-8")
+
+    assert '"views"' in text and '"multi"' in text
+    assert "多视角判断" in text
+    assert "相对台面粗估 · 未用尺核实" in text
+    assert "点此放大" in text and "lightbox" in text
+    assert "不测高度" not in text
+    assert "fetch(" not in text and "XMLHttpRequest" not in text

@@ -1,0 +1,138 @@
+"""Join local files to one frame without borrowing evidence from adjacent times."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import cv2 as cv
+
+from .manifest import capture_times
+from .multiview import MultiView, no_result
+from .pairs import VIEWS, match_views, parse_metadata
+from .world import _image_uri
+
+
+def thumbnails(images, width=600):
+    result = {}
+    for view, image in images.items():
+        if image is not None:
+            scale = min(1., width / max(image.shape[:2]))
+            result[view] = _image_uri(cv.resize(image, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA))
+    return result
+
+
+def _marker(path):
+    info = path.stat()
+    return info.st_mtime_ns, info.st_size, info.st_ino
+
+
+def _points(path):
+    file = path.with_name(path.name[:-8] + "-points.json")
+    if not file.exists():
+        return None
+    if file.is_symlink() or file.stat().st_size > 16384:
+        raise ValueError("bad annotation file")
+    data = parse_metadata(file.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not 2 <= len(data) <= 3 or not set(data) <= set(VIEWS):
+        raise ValueError("bad annotations")
+    return data
+
+
+class PairedFeed:
+    """A single recording session. Time is checked before deriving any geometry."""
+
+    def __init__(self, *, profile=None, gallery=None, shape_reference=None):
+        from .feed import read_frame
+        if profile is not None:
+            profile = Path(profile).resolve()
+            if not profile.is_file():
+                raise ValueError("找不到指定的机位标定文件")
+        if gallery is not None:
+            from .identity import Gallery
+            gallery = Gallery(gallery)
+            if not gallery.labels:
+                raise ValueError("参考库没有可用的物体特写，请用有纹理的清晰近照")
+        references = None
+        if shape_reference is not None:
+            paths = match_views(shape_reference)
+            references = {k: read_frame(paths[k]) if paths[k] else None for k in VIEWS}
+            recorded = capture_times(Path(shape_reference), {k: paths[k] for k in VIEWS},
+                                     captured_at=paths.get("captured_at"))
+            timing = recorded["timing"] if recorded else paths["timing"]
+            if (paths["timing"] == "rejected" or timing != "verified"
+                    or any(v is None for v in references.values())):
+                raise ValueError("测外形需要同一背景的三张完整基准图和配套时间记录")
+        self.model = MultiView(profile=profile, gallery=gallery, references=references)
+        self.last_capture = {}
+        self.previous = None
+
+    def unavailable(self, frame):
+        frame["multi"] = self.model.observe({}, quality=frame["quality"])
+        return frame
+
+    def attach(self, frame, path, top, *, now=None, since=None, fresh=None):
+        from .feed import read_frame
+        path = Path(path)
+        images = {"top": top}
+        try:
+            result = self._fuse(frame, path, images, read_frame, now, since, fresh)
+        except (OSError, ValueError, cv.error, RecursionError, OverflowError):
+            self.model.observe({})
+            result = no_result("invalid_files", "配套照片或标注读取失败，请检查同名文件", "rejected")
+        frame["views"] = thumbnails(images)
+        frame["multi"] = result
+        # Associate only an unambiguous visible track. A coarse archive slot
+        # and a projected optical centre are independent observations.
+        slot = result["slot"]
+        if slot != "unknown" and frame["quality"] == "ok":
+            tracks = [t for t in frame["tracks"] if slot in t["slots"]]
+            if len(tracks) == 1 and tracks[0]["status"] == "present" and tracks[0]["slots"] == [slot]:
+                result["track_candidate"] = tracks[0]["id"]
+        state = (result["reason"], result["label"], result["slot"])
+        if state != self.previous:
+            result["changed"] = True
+        self.previous = state
+        return frame
+
+    def _fuse(self, frame, path, images, read, now, since, fresh):
+        match = match_views(path, archived=now is None)
+        paths = {v: Path(match[v]) for v in VIEWS if match[v]}
+        before = {v: _marker(p) for v, p in paths.items()}
+        for v, p in paths.items():
+            if v != "top":
+                images[v] = read(p)
+        issues = list(match["issues"])
+        timing, skew = match["timing"], match.get("skew_ms")
+        source = "sidecar" if "captured_at" in match else "none"
+        if now is None and timing != "rejected":
+            recorded = capture_times(path, paths, captured_at=match.get("captured_at"))
+            if recorded is not None:
+                # A mismatch in the original log cannot be repaired by a sidecar.
+                source = "frames.jsonl"
+                issues = [i for i in issues if i != "timing_unverified"] + recorded.get("issues", [])
+                timing, skew = recorded["timing"], recorded.get("skew_ms")
+        if now is not None:
+            for v, (stamp, _, _) in before.items():
+                if not max(since, now - fresh) < stamp / 1e9 <= now:
+                    timing = "rejected"
+                    issues.append(v + "_stale")
+            if timing == "verified":
+                times = match["captured_at"]
+                if any(times[v] <= self.last_capture.get(v, -1.) for v in paths):
+                    timing = "rejected"
+                    issues.append("clock_reversed")
+                else:
+                    self.last_capture.update({v: times[v] for v in paths})
+        if any(im is None for im in images.values()) or any(_marker(p) != before[v] for v, p in paths.items()):
+            timing = "rejected"
+            issues.append("partial_image")
+        if timing == "rejected":
+            self.model.observe({})
+            reason = ("多路采集时间差超过 50 毫秒" if "timing_skew" in issues else
+                      "照片、时间或原始记录不一致，请复核这组文件")
+            result = no_result("pair_rejected", reason, "rejected")
+        else:
+            points = _points(path) if timing == "verified" else None
+            result = self.model.observe(images, skew_ms=skew if timing == "verified" else None,
+                                        quality=frame["quality"], points=points)
+        result.update(timing=timing, skew_ms=skew, timing_source=source, issues=issues)
+        return result

@@ -45,6 +45,10 @@ def main(argv=None):
         p = sub.add_parser(mode, help=help_text)
         p.add_argument("--out", type=Path, required=True, help="新的输出目录")
         if mode != "demo":
+            p.add_argument("--multiview", action="store_true", help="按同名配对顶视、正视及侧视图")
+            p.add_argument("--profile", type=Path, help="历史机位标定 JSON，自动启用多视角")
+            p.add_argument("--gallery", type=Path, help="按物体名分文件夹的多角度特写库")
+            p.add_argument("--shape-reference", type=Path, help="测单件新增物体外形，给出空背景同组的顶视图")
             p.add_argument("--reference", type=Path, required=mode == "watch", help="基准图，回放时默认用第一张")
         if mode == "replay":
             p.add_argument("frames", nargs="+", type=Path, help="按时间先后排列的顶视图文件")
@@ -60,10 +64,20 @@ def main(argv=None):
     args = vars(parser.parse_args(argv))
     mode = args.pop("mode")
     try:
+        if mode != "demo":
+            options = {key: args.pop(key) for key in ("profile", "gallery", "shape_reference")}
+            if args.pop("multiview") or any(options.values()):
+                from .paired_feed import PairedFeed
+                args["paired"] = PairedFeed(**options)
         if mode == "demo":
             result = demo(**args)
         elif mode == "replay":
-            result = replay(args.pop("frames"), **args)
+            frames = args.pop("frames")
+            if len(frames) == 1 and frames[0].is_dir():
+                frames = sorted(frames[0].glob("*-top.jpg"))
+                if not frames:
+                    raise ValueError("所选文件夹里没有 *-top.jpg")
+            result = replay(frames, **args)
         else:
             result = watch(**args)
     except (ValueError, OSError, cv.error) as exc:

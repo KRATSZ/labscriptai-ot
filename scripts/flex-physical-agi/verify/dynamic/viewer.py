@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 SLOT_ORDER = tuple(f"{row}{column}" for row in "ABCD" for column in "123")
+VIEW_ORDER = ("top", "front", "side")
 QUALITY = {"ok", "occluded", "invalid", "stale"}
 SOURCE = {"synthetic", "archive", "observation"}
 TRACK_STATUS = {"tentative", "present", "occluded", "missing", "ambiguous"}
@@ -22,6 +23,8 @@ EVENT_TYPES = {
     "slot_changed", "quality",
 }
 SLOT_STATUS = {"known", "empty", "unknown", "occluded", "unobserved"}
+MULTI_TIMING = {"verified", "rejected", "unverified"}
+MULTI_CALIBRATION = {"relative_only", "uncalibrated", "verified", "simulation"}
 
 
 def _finite(value: Any, default: float = 0.0) -> float:
@@ -146,6 +149,123 @@ def _normalise_image(value: Any) -> str | None:
     return value
 
 
+def _normalise_views(value: Any) -> dict[str, str]:
+    """Keep only bounded, embedded images from the three supported cameras.
+
+    The viewer is intentionally file/offline-only.  A URL, a malformed data
+    URL, or a value of an unexpected type is dropped instead of being handed
+    to the browser.  Unknown camera names are ignored so a producer can add
+    metadata without making an old viewer render an untrusted surface.
+    """
+
+    if not isinstance(value, Mapping):
+        return {}
+    output: dict[str, str] = {}
+    for view in VIEW_ORDER:
+        image = _normalise_image(value.get(view))
+        if image is not None:
+            output[view] = image
+    return output
+
+
+def _optional_number(value: Any, *, nonnegative: bool = False) -> float | None:
+    """Return one finite JSON number, never a bool or NaN/Infinity."""
+
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number) or (nonnegative and number < 0):
+        return None
+    return number
+
+
+def _normalise_code(value: Any, default: str) -> str:
+    if not isinstance(value, str):
+        return default
+    value = value.strip()
+    if not value or not value.isascii():
+        return default
+    return value[:120]
+
+
+def _normalise_unit_box(value: Any) -> list[float] | None:
+    """Normalise a ``left, top, width, height`` box to the unit square."""
+
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        return None
+    numbers: list[float] = []
+    for item in value:
+        number = _optional_number(item)
+        if number is None:
+            return None
+        numbers.append(min(1.0, max(0.0, number)))
+    return numbers
+
+
+def _normalise_multi(value: Any) -> dict[str, Any] | None:
+    """Normalise optional multi-camera identity/height evidence.
+
+    ``height_mm`` is evidence derived from views, not a physical measurement;
+    keeping the raw distinction between it and ``approx_height_mm`` lets the
+    HTML page choose conservative wording.  Invalid values become ``None`` or
+    an explicit unknown state rather than leaking into the page as numbers.
+    """
+
+    if not isinstance(value, Mapping):
+        return None
+    label = value.get("label")
+    if not isinstance(label, str) or not label.strip():
+        label = "未知"
+    else:
+        label = label.strip()[:120]
+    message = value.get("message")
+    if not isinstance(message, str) or not message.strip():
+        message = "无法判断"
+    else:
+        message = message.strip()[:240]
+    raw_views = value.get("views")
+    views = _strings(raw_views, allowed=set(VIEW_ORDER))
+    slot = value.get("slot")
+    if not isinstance(slot, str) or slot not in SLOT_ORDER:
+        slot = "unknown"
+    raw_boxes = value.get("boxes")
+    boxes: dict[str, list[float]] = {}
+    if isinstance(raw_boxes, Mapping):
+        for view in VIEW_ORDER:
+            box = _normalise_unit_box(raw_boxes.get(view))
+            if box is not None:
+                boxes[view] = box
+    timing = _normalise_code(value.get("timing"), "unverified")
+    if timing not in MULTI_TIMING:
+        timing = "unverified"
+    calibration = _normalise_code(value.get("calibration"), "uncalibrated")
+    if calibration not in MULTI_CALIBRATION:
+        calibration = "uncalibrated"
+    return {
+        "label": label,
+        "reason": _normalise_code(value.get("reason"), "unknown"),
+        "message": message,
+        "views": views,
+        "slot": slot,
+        "height_mm": _optional_number(value.get("height_mm"), nonnegative=True),
+        "approx_height_mm": _optional_number(value.get("approx_height_mm"), nonnegative=True),
+        "uncertainty_mm": _optional_number(value.get("uncertainty_mm"), nonnegative=True),
+        "timing": timing,
+        "timing_source": _normalise_code(value.get("timing_source"), "none"),
+        "skew_ms": _optional_number(value.get("skew_ms"), nonnegative=True),
+        "calibration": calibration,
+        "method": (
+            value.get("method", "")[:240]
+            if isinstance(value.get("method", ""), str)
+            else ""
+        ),
+        "boxes": boxes,
+    }
+
+
 def normalise_frame(frame: Any, index: int = 0) -> dict[str, Any]:
     """Return a JSON-safe frame with conservative uncertainty defaults."""
     if not isinstance(frame, Mapping):
@@ -179,6 +299,8 @@ def normalise_frame(frame: Any, index: int = 0) -> dict[str, Any]:
         "stale_after": _bounded(frame.get("stale_after", 15.0), 0.5, 86400.0, 15.0),
         "source": source,
         "image": _normalise_image(frame.get("image")),
+        "views": _normalise_views(frame.get("views")),
+        "multi": _normalise_multi(frame.get("multi")),
         "quality": quality,
         "reason": str(frame.get("reason", ""))[:240],
         "tracks": [item for item in tracks if item is not None],
@@ -244,4 +366,12 @@ def render_report(
     return out_path
 
 
-__all__ = ["normalise_frame", "normalise_frames", "render_report", "SLOT_ORDER"]
+__all__ = [
+    "normalise_frame",
+    "normalise_frames",
+    "render_report",
+    "SLOT_ORDER",
+    "VIEW_ORDER",
+    "MULTI_TIMING",
+    "MULTI_CALIBRATION",
+]

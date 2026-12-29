@@ -130,13 +130,66 @@
     @media(max-width:560px){.topbar,.badge-row{gap:7px}.controls{gap:5px}.controls button{padding:8px;font-size:15px}
         .panel{padding:9px}.timeline{flex-basis:100%}.stage-meta{font-size:12px}
         .stage .bbox-label{font-size:13px}.slot-kind,.slot-status{font-size:15px}}
+
+    /* The multi-view card is deliberately first and spacious: identity and
+       conservative height wording are easier to scan than a dense diagnostic
+       table, especially on a small screen or for low vision. */
+    .multi-panel { margin:0 0 12px; border:2px solid #7fa8ce; }
+    .multi-head { display:grid; grid-template-columns:minmax(0,1fr) minmax(250px,.58fr);
+      gap:12px; align-items:stretch; }
+    .multi-eyebrow { color:#345879; font-size:15px; font-weight:900; letter-spacing:.03em; }
+    .multi-label { font-size:clamp(29px,4vw,48px); line-height:1.1; font-weight:950; margin:2px 0 6px;
+      overflow-wrap:anywhere; }
+    .multi-message { color:#24486d; font-size:20px; line-height:1.35; font-weight:800; }
+    .multi-state { margin-top:9px; color:#516477; font-size:16px; font-weight:800; }
+    .multi-height-card { border:2px solid #d5a547; background:#fff7df; border-radius:11px; padding:12px 15px; }
+    .multi-height-title { color:#704400; font-size:16px; font-weight:900; }
+    .multi-height-value { color:#6c3e00; font-size:clamp(28px,4vw,44px); line-height:1.1; font-weight:950; margin:3px 0; }
+    .multi-height-note { color:#704400; font-size:16px; line-height:1.35; font-weight:900; }
+    .multi-height-card.unknown { border-color:#c5cbd3; background:#f0f2f5; }
+    .multi-height-card.unknown .multi-height-title,.multi-height-card.unknown .multi-height-value,
+    .multi-height-card.unknown .multi-height-note { color:#4d5968; }
+    .multi-view-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:13px; }
+    .multi-view { min-width:0; border:1px solid #b7c5d3; border-radius:10px; padding:9px; background:#f8fbfe; }
+    .multi-view-head { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:7px; }
+    .multi-view-title { font-size:20px; font-weight:950; }
+    .multi-view-action { min-height:38px; padding:4px 9px; font-size:15px; }
+    .multi-stage { position:relative; aspect-ratio:4 / 3; overflow:hidden; border-radius:7px;
+      background:#172536; border:1px solid #5c6c7d; }
+    .multi-stage.filled { aspect-ratio:auto; }
+    .multi-stage img { display:block; width:100%; height:auto; }
+    .multi-view { align-self:start; }
+    #multi-jumps { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px; }
+    #multi-jumps button { font-size:17px; min-height:42px; }
+    #multi-jumps button[aria-current=true] { background:#114f9c; color:white; }
+    #multi-label { overflow-wrap:anywhere; }
+    #multi-state { margin-top:5px; }
+    .multi-missing { position:absolute; inset:0; display:grid; place-items:center; padding:13px;
+      color:#eff6ff; text-align:center; font-size:19px; font-weight:900; }
+    .multi-box { position:absolute; border:3px solid #ffe312; box-shadow:0 0 0 1px #503300;
+      pointer-events:none; }
+    .multi-box-label { position:absolute; left:-4px; top:-30px; white-space:nowrap; padding:2px 6px;
+      border-radius:4px; color:#fff; background:#101a28; border:1px solid #fff; font-size:15px; font-weight:950; }
+    .multi-view-foot { min-height:25px; margin-top:6px; color:#536579; font-size:15px; font-weight:800; }
+    .lightbox { position:fixed; inset:0; z-index:20; display:grid; place-items:center; padding:18px;
+      background:rgba(7,15,26,.84); }
+    .lightbox-card { width:min(1100px,100%); max-height:calc(100vh - 36px); padding:10px;
+      border-radius:12px; background:#fff; box-shadow:0 8px 40px rgba(0,0,0,.35); }
+    .lightbox-bar { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; }
+    .lightbox-title { font-size:21px; font-weight:950; }
+    .lightbox-card { min-width:0; }
+    #lightbox-stage { position:relative; width:100%; margin:auto; }
+    .lightbox-card img { width:100%; height:auto; display:block; background:#172536; }
+    .lightbox-bar button { padding:6px 10px; font-size:17px; }
+    @media(max-width:900px){.multi-head{grid-template-columns:1fr}.multi-view-grid{grid-template-columns:1fr 1fr}}
+    @media(max-width:560px){.multi-view-grid{grid-template-columns:1fr}.multi-message{font-size:18px}.multi-height-card{padding:10px}}
   </style>
 </head>
 <body>
   <main class="app">
     <header class="topbar">
       <div><h1 id="title">Flex 动态世界模型</h1>
-        <div class="subtitle">仅读取本地图片 · 不测高度，不控制设备</div></div>
+        <div class="subtitle">仅读取本地图片 · 仅供对照，不控制设备</div></div>
       <div class="badge-row" aria-live="polite">
         <span id="quality" class="quality uncertain">尚未读取</span>
         <span id="source" class="source">来源：—</span>
@@ -152,6 +205,23 @@
           <button id="refresh" type="button">刷新</button>
           <button id="pause-live" type="button">暂停自动刷新</button>
         </div>
+    <section id="multi-panel" class="panel multi-panel" hidden aria-live="polite">
+      <nav id="multi-jumps" aria-label="查看关键画面"></nav>
+      <div class="multi-head">
+        <div>
+          <div class="multi-eyebrow">多视角判断</div>
+          <div id="multi-label" class="multi-label">未知</div>
+          <div id="multi-message" class="multi-message">这一帧没有可确认的身份。</div>
+          <div id="multi-state" class="multi-state"></div>
+        </div>
+        <div id="multi-height-card" class="multi-height-card unknown">
+          <div class="multi-height-title">高度估计</div>
+          <div id="multi-height" class="multi-height-value">未知</div>
+          <div id="multi-height-note" class="multi-height-note">数据不足，不能判断高度。</div>
+        </div>
+      </div>
+      <div id="multi-views" class="multi-view-grid"></div>
+    </section>
     <section class="main-grid">
       <div class="panel">
         <div id="slot-readout" class="slot-readout" aria-live="polite">点图中的格位，查看它的状态</div>
@@ -163,14 +233,14 @@
         </div>
       </div>
       <div>
-        <section class="panel"><h2>跳到变化帧</h2>
+        <section class="panel"><h2>顶视图变化</h2>
           <div class="jumpbar" id="jumpbar"></div>
           <div id="events" class="events" aria-live="polite"></div>
         </section>
         <section class="panel" style="margin-top:12px"><h2>陌生物体跟踪</h2>
           <div id="tracks" class="tracks"></div></section>
         <section class="panel" style="margin-top:12px"><h2>画面状态</h2>
-          <div id="arc-note" class="arc-note" hidden>旧机位仅比对轮廓，移动方向为推测，物体身份未核实。</div>
+          <div id="arc-note" class="arc-note" hidden>顶视图只比较轮廓，身份和高度请看上方多视角判断。</div>
           <dl class="kv"><dt>原帧序号</dt><dd id="seq">—</dd><dt>相对时间</dt><dd id="time">—</dd>
           <dt>质量</dt><dd id="reason">—</dd><dt>计算耗时</dt><dd id="elapsed">—</dd>
           <dt>更新</dt><dd id="expiry">—</dd></dl>
@@ -184,6 +254,17 @@
       <button id="reset" type="button" hidden>返回原始回放</button>
     </div>
     <div id="feed-error" class="feed-error" role="status" aria-live="polite"></div>
+    <div id="view-lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="放大查看机位图">
+      <div class="lightbox-card">
+        <div class="lightbox-bar"><span id="lightbox-title" class="lightbox-title">机位图</span>
+          <button id="lightbox-toggle" type="button">隐藏标记</button>
+          <button id="lightbox-close" type="button">关闭</button></div>
+        <div id="lightbox-stage">
+          <img id="lightbox-image" alt="放大的机位图">
+          <div class="multi-box" id="lightbox-mark" hidden><span class="multi-box-label" id="lightbox-tag"></span></div>
+        </div>
+      </div>
+    </div>
     <footer>Gao, Yuan et al. “Autonomous Liquid-handling Robotics Scripting for Accessible and Responsible Protein Engineering.” bioRxiv, 2025. DOI 10.1101/2025.09.30.679666</footer>
   </main>
   <script>
@@ -191,11 +272,13 @@
     "use strict";
     var boot = __PAYLOAD__;
     var slotOrder = ["A1","A2","A3","B1","B2","B3","C1","C2","C3","D1","D2","D3"];
+    var viewOrder = ["top","front","side"];
+    var viewLabels = { top:"俯视", front:"正面", side:"侧面" };
     var state = { payload:{title:"Flex 动态世界模型",live:false,frames:[],generated_at:0},
       frames:[], index:0, playing:false, livePaused:false, lastLoadedAt:Date.now()/1000 };
     var labels = { known:"已识别",empty:"视觉空",unknown:"未知",occluded:"被遮挡",
       unobserved:"未观测",tentative:"暂定",present:"在场",missing:"暂缺",ambiguous:"歧义",
-      appeared:"出现",moved:"移动",removed:"移除",returned:"返回",slot_changed:"占用变化",quality:"质量变化" };
+      appeared:"出现",moved:"移动",removed:"移除",returned:"重新可见",slot_changed:"占用变化",quality:"质量变化" };
     var sourceLabels = { synthetic:"合成",archive:"历史存档",observation:"本地文件" };
     var boxColors = { tentative:"tentative",present:"present",occluded:"occluded",missing:"missing",ambiguous:"ambiguous" };
 
@@ -218,6 +301,58 @@
       var comma = value.indexOf(",");
       if (comma < 0 || value.slice(0, comma).indexOf(";base64") < 0) return null;
       return value.length <= 12000000 ? value : null;
+    }
+    function optionalNumber(value, nonnegative) {
+      if (typeof value !== "number") return null;
+      var n = Number(value);
+      if (!Number.isFinite(n) || (nonnegative && n < 0)) return null;
+      return n;
+    }
+    function code(value, fallback) {
+      if (typeof value !== "string") return fallback;
+      value = value.trim();
+      if (!value || /[^\x00-\x7F]/.test(value)) return fallback;
+      return value.slice(0,120);
+    }
+    function unitBox(value) {
+      if (!Array.isArray(value) || value.length !== 4) return null;
+      var box = value.map(function (item) { return optionalNumber(item, false); });
+      if (box.some(function (item) { return item === null; })) return null;
+      return box.map(function (item) { return Math.max(0, Math.min(1, item)); });
+    }
+    function cleanViews(raw) {
+      var result = {};
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return result;
+      viewOrder.forEach(function (view) {
+        var image = imageData(raw[view]);
+        if (image) result[view] = image;
+      });
+      return result;
+    }
+    function cleanMulti(raw) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+      var label = typeof raw.label === "string" && raw.label.trim() ? raw.label.trim().slice(0,120) : "未知";
+      var message = typeof raw.message === "string" && raw.message.trim() ? raw.message.trim().slice(0,240) : "无法判断";
+      var views = Array.isArray(raw.views) ? raw.views.map(String).filter(function (view, index, all) {
+        return viewOrder.indexOf(view) >= 0 && all.indexOf(view) === index;
+      }) : [];
+      var slot = typeof raw.slot === "string" && slotOrder.indexOf(raw.slot) >= 0 ? raw.slot : "unknown";
+      var boxes = {};
+      if (raw.boxes && typeof raw.boxes === "object" && !Array.isArray(raw.boxes)) {
+        viewOrder.forEach(function (view) {
+          var box = unitBox(raw.boxes[view]);
+          if (box) boxes[view] = box;
+        });
+      }
+      var timing = code(raw.timing, "unverified");
+      if (["verified","rejected","unverified"].indexOf(timing) < 0) timing = "unverified";
+      var calibration = code(raw.calibration, "uncalibrated");
+      if (["relative_only","uncalibrated","verified","simulation"].indexOf(calibration) < 0) calibration = "uncalibrated";
+      return { label:label, reason:code(raw.reason,"unknown"), message:message, views:views, slot:slot,
+        height_mm:optionalNumber(raw.height_mm,true), approx_height_mm:optionalNumber(raw.approx_height_mm,true),
+        uncertainty_mm:optionalNumber(raw.uncertainty_mm,true), timing:timing, timing_source:code(raw.timing_source,"none"),
+        skew_ms:optionalNumber(raw.skew_ms,true), calibration:calibration,
+        method:typeof raw.method === "string" ? raw.method.slice(0,240) : "", boxes:boxes };
     }
     function cleanSlot(raw) {
       raw = raw && typeof raw === "object" ? raw : {};
@@ -263,7 +398,8 @@
       var captured = num(raw.captured_at,0);
       return { seq:integer(raw.seq,index), t:Math.max(0,num(raw.t,index)),
         captured_at:captured > 0 ? captured : null, stale_after:Math.max(.5,Math.min(86400,num(raw.stale_after,15))),
-        coarse:raw.geometry === "coarse_archive_only", source:source, image:imageData(raw.image), quality:quality, reason:String(raw.reason || "").slice(0,240),
+        coarse:raw.geometry === "coarse_archive_only", source:source, image:imageData(raw.image), views:cleanViews(raw.views),
+        multi:cleanMulti(raw.multi), quality:quality, reason:String(raw.reason || "").slice(0,240),
         tracks:tracks, slots:slots, events:events, elapsed_ms:Math.max(0,num(raw.elapsed_ms,0)) };
     }
     function cleanPayload(raw) {
@@ -317,6 +453,8 @@
         text = selectedSlot + " · " + (freshness(frame).stale || frame.quality !== "ok"
           ? "暂时无法判断" : kindText(frame.slots[selectedSlot]));
       }
+      if (frame && !multiBlocked(frame) && validPair(frame.multi) && selectedSlot === frame.multi.slot)
+        text = selectedSlot + " · 多视角 " + frame.multi.label + " · 顶视图 " + kindText(frame.slots[selectedSlot]);
       setText("slot-readout", text);
     }
     function renderSlotOverlays(frame) {
@@ -362,6 +500,205 @@
         root.appendChild(node);
       });
     }
+    function multiBlocked(frame) {
+      return !frame || frame.quality !== "ok" || freshness(frame).stale;
+    }
+    function timingText(value, source) {
+      if (value === "verified" && source === "sidecar") return "按随图时间记录配对";
+      if (value === "verified" && source === "frames.jsonl") return "已核对原始清单和照片";
+      return ({verified:"时间已核对", rejected:"时间不一致", unverified:"时间未核实"})[value] || "时间未核实";
+    }
+    function calibrationText(value) {
+      return ({relative_only:"仅相对比例",uncalibrated:"未校准",verified:"已校准",simulation:"仿真"})[value] || "未校准";
+    }
+    function closeLightbox() {
+      var box = document.getElementById("view-lightbox");
+      var image = document.getElementById("lightbox-image");
+      if (!box || !image) return;
+      image.removeAttribute("src");
+      image.alt = "放大的机位图";
+      box.hidden = true;
+    }
+    function openLightbox(image, label, rect, tag) {
+      if (!image) return;
+      var box = document.getElementById("view-lightbox");
+      var target = document.getElementById("lightbox-image");
+      if (!box || !target) return;
+      stopPlayback();
+      if (state.payload.live) {
+        state.livePaused = true;
+        setText("pause-live","恢复自动刷新");
+      }
+      var mark = document.getElementById("lightbox-mark");
+      var toggle = document.getElementById("lightbox-toggle");
+      toggle.hidden = !rect;
+      mark.hidden = !rect;
+      toggle.textContent = "隐藏标记";
+      toggle.onclick = function () {
+        mark.hidden = !mark.hidden;
+        toggle.textContent = mark.hidden ? "显示标记" : "隐藏标记";
+      };
+      if (rect) {
+        mark.style.left = rect[0]*100 + "%";
+        mark.style.top = rect[1]*100 + "%";
+        mark.style.width = rect[2]*100 + "%";
+        mark.style.height = rect[3]*100 + "%";
+        setText("lightbox-tag", tag);
+      }
+      target.onload = function () {
+        document.getElementById("lightbox-stage").style.maxWidth =
+          "calc((100vh - 150px) * " + target.naturalWidth / target.naturalHeight + ")";
+      };
+      target.src = image;
+      target.alt = label + "机位放大图";
+      setText("lightbox-title", label + "机位");
+      box.hidden = false;
+      document.getElementById("lightbox-close").focus();
+    }
+    function validPair(multi) {
+      return multi && multi.timing === "verified" && multi.skew_ms !== null && multi.skew_ms <= 50
+        && new Set(multi.views).size >= 2;
+    }
+    function renderJumps() {
+      var nav = document.getElementById("multi-jumps");
+      nav.textContent = "";
+      function jump(i, label) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = label;
+        b.setAttribute("aria-current", String(state.index === i));
+        b.addEventListener("click", function () { updateUserIndex(i); });
+        nav.appendChild(b);
+      }
+      var found = -1, covered = -1, back = -1;
+      state.frames.forEach(function (f,i) {
+        var m = f.multi;
+        if (!m) return;
+        var identified = f.quality === "ok" && validPair(m) &&
+          (m.reason === "estimated" || (m.reason === "reference_match" && m.label !== "未知"));
+        if (found < 0 && identified) found = i;
+        if (covered < 0 && (f.quality === "occluded" || m.reason === "intrusion")) covered = i;
+        if (back < 0 && covered >= 0 && i > covered && identified) back = i;
+      });
+      if (found >= 0) jump(found, "首次识别");
+      if (covered >= 0) jump(covered, "查看遮挡");
+      if (back >= 0 && back !== found) jump(back, "重新看清");
+      nav.hidden = !nav.childNodes.length || state.frames.length < 2;
+    }
+    function renderMulti(frame) {
+      var panel = document.getElementById("multi-panel");
+      var root = document.getElementById("multi-views");
+      var multi = frame && frame.multi;
+      var views = frame && frame.views ? frame.views : {};
+      var hasMulti = !!frame && (!!multi || Object.keys(views).length > 0);
+      closeLightbox();
+      root.innerHTML = "";
+      if (!hasMulti) {
+        panel.hidden = true;
+        setText("multi-label", "未知");
+        setText("multi-message", "这一帧没有多机位对照数据。");
+        setText("multi-state", "");
+        setText("multi-height", "未知");
+        setText("multi-height-note", "数据不足，不能判断高度。");
+        document.getElementById("multi-height-card").className = "multi-height-card unknown";
+        return;
+      }
+      panel.hidden = false;
+      renderJumps();
+      var blocked = multiBlocked(frame);
+      var label = blocked || !validPair(multi) ? "未知" : multi.label;
+      var message = blocked
+        ? (frame.quality === "occluded" ? "画面被遮挡，暂时看不清。" :
+          (freshness(frame).stale || frame.quality === "stale" ? "数据已过期，当前身份和高度不采用。" : "画面证据无效，当前身份和高度未知。"))
+        : (multi ? multi.message : "已有机位图，但没有身份判断。");
+      setText("multi-label", label);
+      if (!blocked && validPair(multi) && multi.reason === "estimated") {
+        message = multi.method + (multi.label === "疑似圆口瓶" ? " · 型号未知" : "");
+      }
+      setText("multi-message", message);
+      var stateBits = [];
+      if (!blocked && validPair(multi) && multi.slot !== "unknown") stateBits.push("位置 " + multi.slot);
+      if (!blocked && validPair(multi)) stateBits.push("依据 " + multi.views.map(function (v) { return viewLabels[v]; }).join("、"));
+      if (multi) stateBits.push(timingText(multi.timing, multi.timing_source) +
+        (multi.skew_ms === null ? "" : "（相差 " + multi.skew_ms + " 毫秒）") + " · " + calibrationText(multi.calibration));
+      setText("multi-state", stateBits.join(" · "));
+
+      var heightCard = document.getElementById("multi-height-card");
+      var heightValue = multi ? (multi.height_mm !== null ? multi.height_mm : multi.approx_height_mm) : null;
+      var canShowHeight = !blocked && validPair(multi) && multi.reason === "estimated"
+        && multi.calibration !== "uncalibrated" && heightValue > 0 && heightValue < 500
+        && multi.uncertainty_mm > 0 && multi.uncertainty_mm < heightValue / 2;
+      heightCard.className = "multi-height-card" + (canShowHeight ? "" : " unknown");
+      if (!canShowHeight) {
+        setText("multi-height", "未知");
+        var hiddenReason = frame && frame.quality === "occluded" ? "被遮挡，未知高度。" :
+          (frame && (frame.quality === "stale" || freshness(frame).stale) ? "数据已过期，高度已隐藏。" :
+            (multi && multi.timing === "rejected" ? "机位时间不一致，高度已隐藏。" : "数据不足，不能判断高度。"));
+        setText("multi-height-note", hiddenReason);
+      } else {
+        var simulation = multi.calibration === "simulation";
+        setText("multi-height", "约 " + Math.round(heightValue) + " 毫米");
+        setText("multi-height-note", simulation ? "仿真几何估计" :
+          (multi.approx_height_mm !== null ? "相对台面粗估 · 未用尺核实" : "视觉估计 · 未用尺核实"));
+      }
+
+      viewOrder.forEach(function (view) {
+        var image = views[view] || null;
+        var card = document.createElement("article");
+        card.className = "multi-view";
+        var head = document.createElement("div");
+        head.className = "multi-view-head";
+        var title = document.createElement("strong");
+        title.className = "multi-view-title";
+        title.textContent = viewLabels[view] || view;
+        head.appendChild(title);
+        var action = document.createElement("button");
+        action.type = "button";
+        action.className = "multi-view-action";
+        action.textContent = image ? "点此放大" : "缺少图像";
+        action.disabled = !image;
+        if (image) action.addEventListener("click", function () { openLightbox(image, viewLabels[view] || view, !blocked && validPair(multi) ? box : null, label); });
+        head.appendChild(action);
+        card.appendChild(head);
+        var stage = document.createElement("div");
+        stage.className = "multi-stage";
+        if (image) {
+          stage.classList.add("filled");
+          var img = document.createElement("img");
+          img.src = image;
+          img.alt = (viewLabels[view] || view) + "机位原图缩略图";
+          img.addEventListener("click", function () { openLightbox(image, viewLabels[view] || view, !blocked && validPair(multi) ? box : null, label); });
+          img.style.cursor = "zoom-in";
+          stage.appendChild(img);
+          var box = multi && multi.boxes ? multi.boxes[view] : null;
+          if (box && !blocked && validPair(multi)) {
+            var overlay = document.createElement("div");
+            overlay.className = "multi-box";
+            overlay.style.left = (box[0] * 100) + "%";
+            overlay.style.top = (box[1] * 100) + "%";
+            overlay.style.width = (box[2] * 100) + "%";
+            overlay.style.height = (box[3] * 100) + "%";
+            var overlayLabel = document.createElement("span");
+            overlayLabel.className = "multi-box-label";
+            overlayLabel.textContent = multi.slot === "unknown" ? "目标" : multi.slot;
+            if (box[1] < .23) overlayLabel.style.top = "100%";
+            overlay.appendChild(overlayLabel);
+            stage.appendChild(overlay);
+          }
+        } else {
+          var missing = document.createElement("div");
+          missing.className = "multi-missing";
+          missing.textContent = (multi && multi.views.indexOf(view) >= 0) ? "该机位声明可用，但本帧没有图像" : "缺少此机位图像";
+          stage.appendChild(missing);
+        }
+        card.appendChild(stage);
+        var foot = document.createElement("div");
+        foot.className = "multi-view-foot";
+        foot.textContent = image ? (box && !blocked && validPair(multi) ? "黄框为匹配位置 · 放大看原图" : "原图缩略图 · 点击可放大") : "此机位未提供，不能对照";
+        card.appendChild(foot);
+        root.appendChild(card);
+      });
+    }
     function renderSlots(frame) {
       var root = document.getElementById("slots");
       var changes = frame ? slotOrder.filter(function(s){return frame.slots[s].changed;}).length : 0;
@@ -377,6 +714,11 @@
           (slot.changed ? '<span class="changed">有变化</span>' : "") +
           '<div class="slot-kind">' + esc(kindText(slot)) + '</div>' +
           '<span class="slot-status">' + esc(statusText(slot.status)) + "</span>";
+        if (comparable && validPair(frame.multi) && slotName === frame.multi.slot) {
+          var info = document.createElement("div");
+          info.textContent = "多视角 " + frame.multi.label;
+          node.appendChild(info);
+        }
         root.appendChild(node);
       });
     }
@@ -478,11 +820,17 @@
         b.addEventListener("click",function(){updateUserIndex(n);});
         root.appendChild(b);
       });
-      if (!root.childElementCount) root.textContent = "这段记录还没有变化事件";
+      if (!root.childElementCount) root.textContent = "顶视图没有新的变化事件";
     }
     function render() {
       var frame = state.frames[state.index] || null;
+      var photosOnly = !!(frame && !frame.image && Object.keys(frame.views).length && !frame.tracks.length && !frame.events.length);
+      document.querySelector(".main-grid").hidden = photosOnly;
+      document.querySelector(".slots-panel").hidden = photosOnly;
       var info = qualityInfo(frame);
+      if (photosOnly && frame.quality === "ok") {
+        info = {cls:"uncertain", text:validPair(frame.multi) ? "仅有机位照片" : "照片可看 · 配时未确认"};
+      }
       var quality = document.getElementById("quality");
       quality.className = "quality " + info.cls;
       quality.textContent = info.text;
@@ -514,6 +862,8 @@
         placeholder.textContent = frame ? "当前帧没有有效内嵌图像（仍保留文字证据）" : "没有可显示的实拍或合成图像";
       }
       setText("stage-meta", frame ? ("第 " + (frame.seq+1) + " 帧") : "等待帧");
+      renderMulti(frame);
+      state.multiViewBlocked = multiBlocked(frame);
       renderSlotOverlays(frame); renderBoxes(frame); renderSlots(frame); renderTracks(frame); renderEvents(frame); renderExpiry(frame);
     }
     function updateUserIndex(next) {
@@ -555,6 +905,11 @@
     function checkExpiry() {
       var frame = state.frames[state.index] || null;
       renderExpiry(frame);
+      var blocked = multiBlocked(frame);
+      if (blocked !== state.multiViewBlocked) {
+        state.multiViewBlocked = blocked;
+        renderMulti(frame);
+      }
       if (state.payload.live && !state.livePaused && !state.playing && Date.now() / 1000 - state.lastLoadedAt >= Math.min(2, (frame ? frame.stale_after : 8) / 3)) reloadPage();
     }
     function loadPayload(raw, fromFile) {
@@ -563,7 +918,7 @@
       catch (error) {
         setText("feed-error", "读取失败，已保留当前回放。" + error.message); return false;
       }
-      if (fromFile && (!next.frames.length || !next.frames.some(function(f){return f.image || f.tracks.length || f.events.length || f.quality === "ok";}))) {
+      if (fromFile && (!next.frames.length || !next.frames.some(function(f){return f.image || Object.keys(f.views).length || f.multi || f.tracks.length || f.events.length || f.quality === "ok";}))) {
         setText("feed-error", "没有可回放的画面或状态，已保留当前记录。"); return false;
       }
       stopPlayback();
@@ -591,6 +946,10 @@
       document.getElementById("pause-live").textContent = state.livePaused ? "恢复自动刷新" : "暂停自动刷新";
       render();
     });
+    document.getElementById("lightbox-close").addEventListener("click", closeLightbox);
+    document.getElementById("view-lightbox").addEventListener("click", function (event) {
+      if (event.target === event.currentTarget) closeLightbox();
+    });
     document.getElementById("json-file").addEventListener("change", function (event) {
       var file = event.target.files && event.target.files[0];
       if (!file) return;
@@ -605,6 +964,8 @@
     });
     document.addEventListener("keydown", function (event) {
       if (event.target && (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA")) return;
+      if (event.key === "Escape") { closeLightbox(); return; }
+      if (!document.getElementById("view-lightbox").hidden) return;
       if (event.key === "ArrowLeft") { event.preventDefault(); updateUserIndex(state.index - 1); }
       if (event.key === "ArrowRight") { event.preventDefault(); updateUserIndex(state.index + 1); }
       if (event.key === " ") { event.preventDefault(); togglePlay(); }
