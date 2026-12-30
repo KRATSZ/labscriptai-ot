@@ -98,13 +98,21 @@ def replay(paths, out, *, reference=None, interval=1.0, space="top", archive_cor
     """Respect input order. File mtimes may be from unrelated archive copies."""
     if not paths or not math.isfinite(interval) or interval <= 0:
         raise ValueError("supply frames and a positive playback interval")
-    world = World(_reference(reference or paths[0], space), space=space, source="archive", archive_corners=archive_corners)
+    allow_photos = space == "top" and paired is not None and archive_corners is None
+    ref = _reference(reference or paths[0], "photos" if allow_photos else space)
+    world = None if allow_photos and ref.shape[:2] != (960, 1280) else World(
+        ref, space=space, source="archive", archive_corners=archive_corners)
     report = Report(out)
     for i, path in enumerate(paths):
         if not Path(path).is_file():
             raise ValueError("file not found " + str(path))
         top = read_frame(path)
-        frame = world.observe(top, seq=i, t=i * interval)
+        if world is None:
+            frame = dict(schema="flex.visual.v1", observation_only=True, source="archive",
+                         seq=i, t=i*interval, quality="ok" if top is not None else "invalid",
+                         reason="view_photos", image="", tracks=[], slots={}, events=[])
+        else:
+            frame = world.observe(top, seq=i, t=i * interval)
         if paired is not None:
             paired.attach(frame, path, top)
         frame["file"] = Path(path).name

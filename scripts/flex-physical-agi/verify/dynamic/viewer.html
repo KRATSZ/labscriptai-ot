@@ -212,12 +212,18 @@
           <div class="multi-eyebrow">多视角判断</div>
           <div id="multi-label" class="multi-label">未知</div>
           <div id="multi-message" class="multi-message">这一帧没有可确认的身份。</div>
+          <div id="multi-hint" style="font-size:21px;color:#774200;font-weight:850"></div>
           <div id="multi-state" class="multi-state"></div>
         </div>
         <div id="multi-height-card" class="multi-height-card unknown">
-          <div class="multi-height-title">高度估计</div>
+          <div id="height-title" class="multi-height-title">高度估计</div>
           <div id="multi-height" class="multi-height-value">未知</div>
           <div id="multi-height-note" class="multi-height-note">数据不足，不能判断高度。</div>
+          <div id="ruler" hidden style="font-size:18px;font-weight:750;margin-top:10px">
+            <label>同一物体实测 <input id="ruler-mm" type="number" min="0.1" max="1000" step="any"
+              style="width:5em;font-size:19px;padding:5px;border:1px solid #92744d;border-radius:5px" inputmode="decimal" autocomplete="off"> 毫米</label>
+            <div id="ruler-result" role="status"></div>
+          </div>
         </div>
       </div>
       <div id="multi-views" class="multi-view-grid"></div>
@@ -349,6 +355,8 @@
       var calibration = code(raw.calibration, "uncalibrated");
       if (["relative_only","uncalibrated","verified","simulation"].indexOf(calibration) < 0) calibration = "uncalibrated";
       return { label:label, reason:code(raw.reason,"unknown"), message:message, views:views, slot:slot,
+        vision_suggestion:typeof raw.vision_suggestion === "string" ? raw.vision_suggestion.slice(0,60) : "",
+        stereo_candidate_mm:optionalNumber(raw.stereo_candidate_mm,true), votes:optionalNumber(raw.votes,true),
         height_mm:optionalNumber(raw.height_mm,true), approx_height_mm:optionalNumber(raw.approx_height_mm,true),
         uncertainty_mm:optionalNumber(raw.uncertainty_mm,true), timing:timing, timing_source:code(raw.timing_source,"none"),
         skew_ms:optionalNumber(raw.skew_ms,true), calibration:calibration,
@@ -570,17 +578,23 @@
         b.addEventListener("click", function () { updateUserIndex(i); });
         nav.appendChild(b);
       }
-      var found = -1, covered = -1, back = -1;
+      var found = -1, covered = -1, back = -1, stereo = -1, hint = -1;
       state.frames.forEach(function (f,i) {
         var m = f.multi;
         if (!m) return;
         var identified = f.quality === "ok" && validPair(m) &&
           (m.reason === "estimated" || (m.reason === "reference_match" && m.label !== "未知"));
+        if (f.quality === "ok" && validPair(m)) {
+          if (stereo < 0 && m.reason === "stereo_candidate" && m.stereo_candidate_mm) stereo = i;
+          if (hint < 0 && m.vision_suggestion && !["意见不一致","未判断"].includes(m.vision_suggestion)) hint = i;
+        }
         if (found < 0 && identified) found = i;
         if (covered < 0 && (f.quality === "occluded" || m.reason === "intrusion")) covered = i;
         if (back < 0 && covered >= 0 && i > covered && identified) back = i;
       });
       if (found >= 0) jump(found, "首次识别");
+      if (stereo >= 0) jump(stereo, "双视角候选");
+      if (hint >= 0 && hint !== stereo && hint !== found) jump(hint, "模型识别");
       if (covered >= 0) jump(covered, "查看遮挡");
       if (back >= 0 && back !== found) jump(back, "重新看清");
       nav.hidden = !nav.childNodes.length || state.frames.length < 2;
@@ -616,6 +630,8 @@
         message = multi.method + (multi.label === "疑似圆口瓶" ? " · 型号未知" : "");
       }
       setText("multi-message", message);
+      setText("multi-hint", !blocked && validPair(multi) && multi.vision_suggestion
+        ? "视觉模型猜测 · " + multi.vision_suggestion + "（未确认）" : "");
       var stateBits = [];
       if (!blocked && validPair(multi) && multi.slot !== "unknown") stateBits.push("位置 " + multi.slot);
       if (!blocked && validPair(multi)) stateBits.push("依据 " + multi.views.map(function (v) { return viewLabels[v]; }).join("、"));
@@ -628,8 +644,17 @@
       var canShowHeight = !blocked && validPair(multi) && multi.reason === "estimated"
         && multi.calibration !== "uncalibrated" && heightValue > 0 && heightValue < 500
         && multi.uncertainty_mm > 0 && multi.uncertainty_mm < heightValue / 2;
-      heightCard.className = "multi-height-card" + (canShowHeight ? "" : " unknown");
-      if (!canShowHeight) {
+      var stereo = !blocked && validPair(multi) && multi.reason === "stereo_candidate"
+        && multi.calibration === "relative_only" && multi.boxes.front && multi.boxes.side
+        && ["front","side"].every(function(v){return multi.views.includes(v);})
+        && Number.isInteger(multi.votes) && multi.votes >= 4 && multi.votes <= 12
+        && multi.stereo_candidate_mm > 0 && multi.stereo_candidate_mm < 310;
+      setText("height-title", stereo ? "双视角候选 · 仅供对照" : "高度估计");
+      heightCard.className = "multi-height-card" + (canShowHeight || stereo ? "" : " unknown");
+      if (stereo) {
+        setText("multi-height", "约 " + Math.round(multi.stereo_candidate_mm) + " 毫米");
+        setText("multi-height-note", multi.votes + " 组近似轮廓 · 缺俯视复核，未尺量");
+      } else if (!canShowHeight) {
         setText("multi-height", "未知");
         var hiddenReason = frame && frame.quality === "occluded" ? "被遮挡，未知高度。" :
           (frame && (frame.quality === "stale" || freshness(frame).stale) ? "数据已过期，高度已隐藏。" :
@@ -642,7 +667,24 @@
           (multi.approx_height_mm !== null ? "相对台面粗估 · 未用尺核实" : "视觉估计 · 未用尺核实"));
       }
 
-      viewOrder.forEach(function (view) {
+      var ruler = document.getElementById("ruler-mm");
+      var estimate = stereo ? multi.stereo_candidate_mm : heightValue;
+      document.getElementById("ruler").hidden = !(stereo || canShowHeight) || state.payload.live;
+      ruler.value = "";
+      setText("ruler-result", "");
+      ruler.oninput = function () {
+        var measured = ruler.valueAsNumber;
+        if (!Number.isFinite(measured) || measured <= 0 || measured > 1000 || !estimate) {
+          setText("ruler-result", ruler.value ? "请填写有效的毫米数" : "");
+          return;
+        }
+        var gap = Math.round((estimate - measured) * 10) / 10;
+        setText("ruler-result", gap === 0 ? "本帧与输入值相同" :
+          "估算 " + estimate.toFixed(1) + "，比尺量" + (gap > 0 ? "高 " : "低 ") + Math.abs(gap).toFixed(1) + " 毫米");
+      };
+
+      var displayOrder = stereo ? ["front", "side", "top"] : viewOrder;
+      displayOrder.forEach(function (view) {
         var image = views[view] || null;
         var card = document.createElement("article");
         card.className = "multi-view";
@@ -650,7 +692,7 @@
         head.className = "multi-view-head";
         var title = document.createElement("strong");
         title.className = "multi-view-title";
-        title.textContent = viewLabels[view] || view;
+        title.textContent = stereo && view === "top" ? "俯视 · 未参与估高" : (viewLabels[view] || view);
         head.appendChild(title);
         var action = document.createElement("button");
         action.type = "button";
@@ -695,6 +737,7 @@
         var foot = document.createElement("div");
         foot.className = "multi-view-foot";
         foot.textContent = image ? (box && !blocked && validPair(multi) ? "黄框为匹配位置 · 放大看原图" : "原图缩略图 · 点击可放大") : "此机位未提供，不能对照";
+        if (stereo && view === "top") foot.textContent = "未对上台面，请检查相机朝向";
         card.appendChild(foot);
         root.appendChild(card);
       });
@@ -963,6 +1006,7 @@
       reader.readAsText(file);
     });
     document.addEventListener("keydown", function (event) {
+      if (event.target.id === "ruler-mm") return;
       if (event.target && (event.target.tagName === "INPUT" || event.target.tagName === "TEXTAREA")) return;
       if (event.key === "Escape") { closeLightbox(); return; }
       if (!document.getElementById("view-lightbox").hidden) return;

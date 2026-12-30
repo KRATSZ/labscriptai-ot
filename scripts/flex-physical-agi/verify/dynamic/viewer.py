@@ -244,8 +244,28 @@ def _normalise_multi(value: Any) -> dict[str, Any] | None:
     calibration = _normalise_code(value.get("calibration"), "uncalibrated")
     if calibration not in MULTI_CALIBRATION:
         calibration = "uncalibrated"
+    hint = value.get("visual_hint")
+    suggestion = ""
+    if isinstance(hint, Mapping):
+        sources = _strings(hint.get("views"), allowed=set(VIEW_ORDER))
+        if (isinstance(hint.get("label"), str) and hint.get("consistent") is True
+                and hint.get("guess_only") is True and len(set(sources) & set(views) & set(boxes)) >= 2):
+            suggestion = hint["label"].strip()[:60]
+        elif hint.get("reason") == "conflict":
+            suggestion = "意见不一致"
+        else:
+            suggestion = "未判断"
+    candidate = _optional_number(value.get("stereo_candidate_mm"), nonnegative=True)
+    votes = value.get("votes")
+    if (not isinstance(votes, int) or not 4 <= votes <= 12
+            or not {"front", "side"} <= set(boxes) & set(views)
+            or calibration != "relative_only" or value.get("reason") != "stereo_candidate"):
+        candidate = None
     return {
         "label": label,
+        "vision_suggestion": suggestion,
+        "stereo_candidate_mm": candidate,
+        "votes": votes if candidate else None,
         "reason": _normalise_code(value.get("reason"), "unknown"),
         "message": message,
         "views": views,

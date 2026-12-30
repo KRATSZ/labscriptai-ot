@@ -17,6 +17,7 @@ import numpy as np
 from real2sim.deck_self_calibration import VIEWS, self_calibrate, slot_at
 from real2sim.lode_bottle_estimator import estimate_bottle_lode
 from .pairs import MAX_SKEW_MS
+from .stereo import Stereo
 from .triangulate import estimate_height
 
 
@@ -25,6 +26,27 @@ def no_result(reason, message, timing="unverified"):
                 height_mm=None, approx_height_mm=None, uncertainty_mm=None,
                 calibration="uncalibrated", skew_ms=None, timing=timing, views=[],
                 boxes={}, method="未知", observation_only=True)
+
+
+def register_views(images, profile):
+    """Preserve verified anchors. Recover only missing cameras, never scale a survey."""
+    from .autocalibrate import auto_calibrate
+    cams, info = self_calibrate(images, profile)
+    if not profile or isinstance(profile, Mapping) or len(cams) == len(images):
+        return cams, info
+    missing = {v: a for v, a in images.items() if v not in cams}
+    recovered, report = auto_calibrate(missing, profile)
+    for v, c in recovered.items():
+        if v not in missing or any(np.linalg.norm(c.eye - a.eye) < 1 for a in cams.values()):
+            continue
+        cams[v] = c
+        info["views"][v] = report["views"][v]
+        info.update(absolute_verified=False, method="anchor-recovery",
+                    status="relative_only" if len(cams) >= 2 else "uncalibrated")
+        err = info["views"][v].get("holdout_error_px")
+        if err is not None:
+            info["holdout_error_px"] = max(err, info.get("holdout_error_px") or 0)
+    return cams, info
 
 
 def _small_gray(images):
@@ -126,6 +148,7 @@ class MultiView:
         self.misses = 0
         self.candidates = deque(maxlen=10)
         self.recent = deque(maxlen=8)
+        self.stereo = Stereo()
 
     def _register(self, images):
         if self.exact is not None:
@@ -137,14 +160,27 @@ class MultiView:
         # A fixed, incompatible rig should not run feature matching on every
         # frame. Retry after motion, new views, or 30 stationary observations.
         self.recheck -= 1
-        if (not self.base or (len(self.cams) != len(images) and self.recheck <= 0)
-                or not _stationary(self.base, cur)):
+        stable = bool(self.base) and _stationary(self.base, cur)
+        if stable and len(self.cams) < len(images) and self.recheck <= 0:
+            # Recover a coherent set from a single exposure. Combining
+            # individually plausible poses from different times can move a
+            # reconstructed rim by centimetres. Keep the original anchor
+            # through short matching failures only while *all* views are still.
+            self.recheck = 30 if len(self.cams) < 2 else 90
+            new, details = register_views(images, self.profile)
+            if len(new) > len(self.cams) and set(self.cams) <= set(new):
+                self.cams, self.info, self.base = new, details, cur
+                self.stereo.reset()
+                self.tracked.clear()
+                self.candidates.clear()
+        if not stable:
             self.recheck = 30
+            self.stereo.reset()
             self.tracked.clear()
             self.candidates.clear()
-            self.cams, self.info = self_calibrate(images, self.initial or self.profile)
+            self.cams, self.info = register_views(images, self.initial or self.profile)
             if self.initial and len(self.cams) < len(images):
-                self.cams, self.info = self_calibrate(images, self.profile)
+                self.cams, self.info = register_views(images, self.profile)
             self.base = cur
             if not self.initial and len(self.cams) == 3 and not self.info["absolute_verified"]:
                 self.initial = dict(cameras=self.cams, references={
@@ -152,6 +188,8 @@ class MultiView:
         return False
 
     def _miss(self, result, why, message):
+        if why != "need_third":
+            self.stereo.reset()
         self.misses += 1
         if self.misses >= 4 or why not in ("third_view", "unknown", "weak_rim"):
             self.candidates.clear()
@@ -182,8 +220,9 @@ class MultiView:
         if any(cv.meanStdDev(cv.cvtColor(im[::5, ::5], cv.COLOR_BGR2GRAY))[1][0, 0] < 2
                for im in images.values()):
             return self._miss(r, "blank", "有机位没有可辨认的纹理")
-        pixels = tuple(hashlib.blake2s(np.ascontiguousarray(images[v]), digest_size=12).digest()
-                       for v in sorted(images))
+        hashes = {v: hashlib.blake2s(np.ascontiguousarray(images[v]), digest_size=12).digest()
+                  for v in sorted(images)}
+        pixels = tuple(hashes.values())
         if pixels in self.recent:
             return self._miss(r, "repeated", "重复照片不能作为第二次确认")
         self.recent.append(pixels)
@@ -192,6 +231,8 @@ class MultiView:
                 return self._miss(r, "intrusion", "疑似遮挡，等画面清楚后再判断")
             r["calibration"] = "simulation" if self.exact is not None else self.info["status"]
             r["registered"] = list(self.cams)
+            r["registration_methods"] = {v: self.info.get("views", {}).get(v, {}).get("method")
+                                         for v in self.cams}
             r["holdout_error_px"] = self.info.get("holdout_error_px")
             named = None
             if self.gallery is not None:
@@ -255,6 +296,11 @@ class MultiView:
                         r["label"] = r["color"] + (shape["label"] if shape["label"] != "未知" else "物体（类型未知）")
                 return self._report(r, shape["height_mm"], shape["uncertainty_mm"])
             if len(self.cams) < 3:
+                if self.exact is None and set(self.cams) == {"front", "side"}:
+                    candidate = self.stereo.observe(images, self.cams, hashes)
+                    if candidate:
+                        candidate["boxes"] = {v: _box(box, images[v]) for v, box in candidate["boxes"].items()}
+                        return dict(r, **candidate)
                 return self._miss(r, "need_third", "瓶口需要第三个已标定视角复核")
             return self._vessel(images, r)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, OSError,

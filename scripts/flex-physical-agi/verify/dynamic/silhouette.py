@@ -501,7 +501,7 @@ def _ellipsoid(cameras, silhouettes, views, max_z):
         ellipse = cv.fitEllipse(s.contour)
         fitted = cv.ellipse(np.zeros_like(s.mask), ellipse, 255, -1)
         overlap = np.count_nonzero(fitted & s.mask) / max(1, np.count_nonzero(fitted | s.mask))
-        if overlap < .95:
+        if overlap < .915 or s.solidity < .93:
             return None
         centers[view] = np.asarray(ellipse[0])
     recovered = triangulate(cameras, centers)
@@ -513,6 +513,81 @@ def _ellipsoid(cameras, silhouettes, views, max_z):
         return None
     return _result(views=views, height_mm=height, center_mm=center.tolist(),
                    label="椭球状物体", uncertainty_mm=max(7., height * .12), reason="ok")
+
+
+def _upright_footprint(cameras, silhouettes, ceiling):
+    """Intersect backprojections at both ends of an upright extrusion.
+
+    For each trial height the footprint must be inside all six polygons.
+    This recovers rotated prisms without assuming axis-aligned sides. Compare
+    every reprojected hull to its *own* observed silhouette; sloped tops can
+    agree in bounding box size yet leave large areas unexplained.
+    """
+    from real2sim.deck_self_calibration import rays
+
+    def intersect(a, b):
+        area, pts = cv.intersectConvexConvex(a, b, handleNested=True)
+        if area <= 1 or pts is None or not np.isfinite(pts).all():
+            return None
+        return cv.convexHull(pts)
+
+    ground, shadows = None, []
+    for v, silhouette in silhouettes.items():
+        cam = cameras[v]
+        hull = cv.convexHull(silhouette.contour).reshape(-1, 2)
+        directions = rays(cam, hull)
+        if np.any(directions[:, 2] >= -1.e-6) or not np.isfinite(directions).all():
+            return None
+        offsets = -directions[:, :2] / directions[:, 2, None]
+        plane = cv.convexHull(np.float32(cam.eye[:2] + offsets * cam.eye[2]))
+        ground = plane if ground is None else intersect(ground, plane)
+        if ground is None:
+            return None
+        shadows.append((cam, offsets, cv.contourArea(hull), hull))
+
+    def project(cam, xy, h):
+        xyz = np.column_stack((np.tile(xy, (2, 1)), np.repeat([0., h], len(xy))))
+        return cv.convexHull(np.float32(cam.project(xyz)))
+
+    def fit_at(h):
+        footprint = ground
+        for cam, offsets, _, _ in shadows:
+            if h >= cam.eye[2]:
+                return 0., h, None
+            plane = cv.convexHull(np.float32(cam.eye[:2] + offsets * (cam.eye[2]-h)))
+            footprint = intersect(footprint, plane)
+            if footprint is None:
+                return 0., h, None
+        xy = footprint[:, 0, :]
+        coverage = []
+        for cam, _, area, _ in shadows:
+            projected = cv.contourArea(project(cam, xy, h))
+            if not math.isfinite(projected) or projected > area * 1.02:
+                return 0., h, None
+            coverage.append(projected/area)
+        return .55*min(coverage) + .45*np.mean(coverage), h, xy
+
+    # First bracket to 4 mm, then verify every whole millimetre nearby.
+    peak = max((fit_at(h) for h in range(8, int(ceiling)+5, 4)), key=lambda r: r[0])
+    score, height, footprint = max((fit_at(h) for h in range(peak[1]-3, peak[1]+4)), key=lambda r: r[0])
+    if footprint is None or score < .88 or height > ceiling+3:
+        return None
+    if (np.any(footprint <= WORLD_MIN[:2]+.5) or np.any(footprint >= WORLD_MAX[:2]-.5)):
+        return None
+    for (cam, _, _, hull), silhouette in zip(shadows, silhouettes.values()):
+        projected = project(cam, footprint, height)
+        # The convex envelope is only a proposal. A large notch, hole or
+        # missing side must not be filled in by the envelope itself.
+        raster = cv.fillConvexPoly(np.zeros_like(silhouette.mask), np.int32(np.rint(projected)), 255)
+        overlap = cv.countNonZero(raster & silhouette.mask)
+        if overlap < .78 * max(cv.countNonZero(raster), cv.countNonZero(silhouette.mask)):
+            return None
+        gap = max(-cv.pointPolygonTest(projected, tuple(map(float, p)), True) for p in hull)
+        if gap > .14*np.linalg.norm(np.ptp(hull, axis=0)):
+            return None
+    center, extent, _ = cv.minAreaRect(footprint)
+    return np.array([*center, height/2.]), np.array([*extent, height], float)
+
 
 
 def _upright_support(refined, cameras, silhouettes, height):
@@ -645,6 +720,20 @@ def estimate_shape(images: Mapping[str, Any], references: Mapping[str, Any], cam
     upper = np.max(points, axis=0)
     if np.any(upper >= WORLD_MAX - 0.1):
         return _result(views=views, reason="out_of_bounds")
+    if all(hasattr(cameras[v], "normalized") and hasattr(cameras[v], "eye") for v in views):
+        solid = _upright_footprint(cameras, silhouettes, upper[2])
+        if solid is not None:
+            center, dimensions = solid
+            uncertainty = max(4., .06*float(np.max(dimensions)))
+            return _result(label=_shape_label(silhouettes, dimensions), height_mm=float(dimensions[2]),
+                           center_mm=np.round(center, 2).tolist(), views=views,
+                           reason="ok", uncertainty_mm=uncertainty)
+        smooth = _ellipsoid(cameras, silhouettes, views, upper[2])
+        if smooth is not None:
+            return smooth
+        return _result(views=views, reason="non_vertical_sides")
+
+    # Cameras without an inverse projection can only check a fitted box.
     fitted = _fit_axis_box(
         cameras,
         silhouettes,

@@ -40,7 +40,7 @@ def _points(path):
 class PairedFeed:
     """A single recording session. Time is checked before deriving any geometry."""
 
-    def __init__(self, *, profile=None, gallery=None, shape_reference=None):
+    def __init__(self, *, profile=None, gallery=None, shape_reference=None, vision_model=None):
         from .feed import read_frame
         if profile is not None:
             profile = Path(profile).resolve()
@@ -62,6 +62,11 @@ class PairedFeed:
                     or any(v is None for v in references.values())):
                 raise ValueError("测外形需要同一背景的三张完整基准图和配套时间记录")
         self.model = MultiView(profile=profile, gallery=gallery, references=references)
+        self.vision = None
+        if vision_model is not None:
+            from .mlx_hint import MlxBackend
+            from .visual_hint import LocalVision
+            self.vision = LocalVision(MlxBackend(vision_model), timeout_s=42.)
         self.last_capture = {}
         self.previous = None
 
@@ -78,6 +83,14 @@ class PairedFeed:
         except (OSError, ValueError, cv.error, RecursionError, OverflowError):
             self.model.observe({})
             result = no_result("invalid_files", "配套照片或标注读取失败，请检查同名文件", "rejected")
+        if self.model.profile is not None and "top" not in result.get("registered", ()):
+            # A picture of the room can be perfectly sharp. Never paint the
+            # historical deck grid over a view whose registration failed.
+            frame.update(image="", slots={}, tracks=[], events=[], hidden_slots=[],
+                         changed_fraction=None, geometry="unregistered_top")
+            frame.pop("evidence", None)
+        if self.vision is not None and now is None and frame["quality"] == "ok":
+            self._suggest(result, images, path)
         frame["views"] = thumbnails(images)
         frame["multi"] = result
         # Associate only an unambiguous visible track. A coarse archive slot
@@ -87,11 +100,50 @@ class PairedFeed:
             tracks = [t for t in frame["tracks"] if slot in t["slots"]]
             if len(tracks) == 1 and tracks[0]["status"] == "present" and tracks[0]["slots"] == [slot]:
                 result["track_candidate"] = tracks[0]["id"]
-        state = (result["reason"], result["label"], result["slot"])
+        state = (result["reason"], result["label"], result["slot"],
+                 result.get("visual_hint", {}).get("label"))
         if state != self.previous:
             result["changed"] = True
         self.previous = state
         return frame
+
+    def _suggest(self, result, images, path):
+        if result["timing"] != "verified":
+            return
+        if result["reason"] in ("estimated", "reference_match", "stereo_candidate"):
+            # The three-view fit marks only the mouth. Include the rest of
+            # the object in both oblique views, without using the room view.
+            boxes = dict(result.get("boxes") or {})
+            if {"front", "side"} <= boxes.keys():
+                boxes = {v: boxes[v] for v in ("front", "side")}
+            lip = result["method"] == "双视角拟合 · 第三路复核"
+            for v, (x, y, w, h) in boxes.items():
+                dx, dy = (w, h*.75) if lip else (.24*w, .16*h)
+                left, top = max(0., x-dx), max(0., y-dy)
+                bottom = y + h + (w*2.6 if lip and v != "top" else dy)
+                boxes[v] = [left, top, min(1., x+w+dx)-left, min(1., bottom)-top]
+        elif result["reason"] in ("registration", "need_third", "unknown", "no_shape"):
+            # Explicit paired human crops can ask an identity question even
+            # where metric height is unavailable. They never supply a name.
+            focus = path.with_name(path.name[:-8] + "-focus.json")
+            if not focus.is_file() or focus.is_symlink() or focus.stat().st_size > 4096:
+                return
+            try:
+                boxes = parse_metadata(focus.read_text(encoding="utf-8"))
+            except (OSError, ValueError, RecursionError):
+                return
+            if (not isinstance(boxes, dict) or len(boxes) < 2 or not boxes.keys() <= images.keys()
+                    or any(not isinstance(box, list) or len(box) != 4 or
+                           any(type(x) not in (float, int) for x in box) for box in boxes.values())):
+                return
+        else:
+            return
+        if len(boxes) < 2:
+            return
+        hint = self.vision.suggest({v: images[v] for v in boxes}, boxes=boxes)
+        result["visual_hint"] = hint
+        if hint["consistent"] and not result["views"]:
+            result.update(views=hint["views"], boxes=boxes, method="手工圈选 · 本机模型猜测")
 
     def _fuse(self, frame, path, images, read, now, since, fresh):
         match = match_views(path, archived=now is None)

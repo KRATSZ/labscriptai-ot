@@ -143,3 +143,27 @@ def test_jpeg_fringe_does_not_expand_a_bright_box_or_hide_a_dim_neighbour():
     assert abs(result["height_mm"] - 88.) < 5.
     cv.rectangle(photos["top"], (32, 32), (112, 112), (62, 62, 62), -1)
     assert estimate_shape(photos, bg, cameras)["reason"] == "multiple_objects"
+
+
+def test_rotated_prism_and_ramp_are_not_both_flat_topped_boxes():
+    rig = _rig()
+    angle = .61
+    rotation = np.array([[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]])
+    xy = np.array([[-45., -27.], [45., -27.], [45., 27.], [-45., 27.]]) @ rotation + [187., 247.]
+    def render(heights):
+        vertices = np.vstack((np.c_[xy, np.zeros(4)], np.c_[xy, heights]))
+        images = _empty(rig)
+        for v, cam in rig.items():
+            contour = cv.convexHull(np.rint(cam.project(vertices)).astype(np.int32))
+            cv.fillConvexPoly(images[v], contour, (154, 220, 210))
+            images[v] = cv.imdecode(cv.imencode(".jpg", images[v], [cv.IMWRITE_JPEG_QUALITY, 84])[1], 1)
+        return estimate_shape(images, _empty(rig), rig)
+    box = render([93., 93., 93., 93.])
+    assert box["height_mm"] is not None and abs(box["height_mm"]-93.) < 5.
+    assert render([93., 0., 0., 93.])["height_mm"] is None
+
+
+def test_raised_footprint_must_not_borrow_the_table_as_its_base():
+    rig = _rig()
+    images = _box_images(rig, (194., 172., 36.), (78., 65., 89.))
+    assert estimate_shape(images, _empty(rig), rig)["height_mm"] is None
