@@ -9,7 +9,6 @@ from verify.dynamic.multiview import MultiView
 from verify.dynamic.paired_feed import PairedFeed
 from verify.dynamic.viewer import normalise_frame
 from verify.dynamic.visual_hint import LocalVision
-from verify.dynamic.mlx_hint import MlxBackend, _label
 
 
 def _camera(eye):
@@ -72,8 +71,7 @@ def test_same_exposure_and_lone_ring_cannot_produce_a_candidate():
 
 
 def test_hint_agrees_only_on_category_without_changing_geometry(tmp_path):
-    feed = PairedFeed()
-    feed.vision = LocalVision(lambda im, view: "透明瓶" if view == "front" else "玻璃瓶")
+    feed = PairedFeed(vision=LocalVision(lambda im, view: "透明瓶" if view == "front" else "玻璃瓶"))
     images = _render(_fixture(), 0)
     path = tmp_path / "000001-top.jpg"
     focus = tmp_path / "000001-focus.json"
@@ -92,15 +90,11 @@ def test_hint_agrees_only_on_category_without_changing_geometry(tmp_path):
 
 
 def test_bad_crops_and_missing_backend_fail_without_hypotheses(tmp_path):
-    feed = PairedFeed()
-    feed.vision = LocalVision(lambda im: "盒子")
+    feed = PairedFeed(vision=LocalVision(lambda im: "盒子"))
     path = tmp_path / "000001-top.jpg"
     focus = tmp_path / "000001-focus.json"
     focus.write_text('{"front":[0,0,1,1],"side":null}')
     result = dict(timing="verified", views=[], reason="registration", height_mm=None, label="未知")
     feed._suggest(result, _render(_fixture(), 1), path)
     assert "visual_hint" not in result
-    assert _label("The glass bottle.") == "玻璃瓶"
-    assert _label("have 15 mm") == "未知"
-    with pytest.raises(ValueError):
-        MlxBackend(tmp_path)
+    assert PairedFeed().vision is None

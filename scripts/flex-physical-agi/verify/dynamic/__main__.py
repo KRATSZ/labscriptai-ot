@@ -56,7 +56,6 @@ def main(argv=None):
             p.add_argument("--shape-reference", type=Path, help="测单件新增物体外形，给出空背景同组的顶视图")
             p.add_argument("--reference", type=Path, required=mode == "watch", help="基准图，回放时默认用第一张")
         if mode == "replay":
-            p.add_argument("--vision-model", type=Path, help="本地 MLX 模型目录，按多视角目标框独立猜测类别")
             p.add_argument("frames", nargs="+", type=Path, help="按时间先后排列的顶视图文件")
             p.add_argument("--archive-corners", nargs=8, type=float, metavar="PX",
                            help="旧机位专用，台面左上起顺时针四角像素，只复核成对轮廓变化")
@@ -72,7 +71,6 @@ def main(argv=None):
     try:
         if mode != "demo":
             options = {key: args.pop(key) for key in ("profile", "gallery", "shape_reference")}
-            options["vision_model"] = args.pop("vision_model", None)
             if args.pop("multiview") or any(options.values()):
                 from .paired_feed import PairedFeed
                 args["paired"] = PairedFeed(**options)

@@ -40,7 +40,7 @@ def _points(path):
 class PairedFeed:
     """A single recording session. Time is checked before deriving any geometry."""
 
-    def __init__(self, *, profile=None, gallery=None, shape_reference=None, vision_model=None):
+    def __init__(self, *, profile=None, gallery=None, shape_reference=None, vision=None):
         from .feed import read_frame
         if profile is not None:
             profile = Path(profile).resolve()
@@ -62,11 +62,7 @@ class PairedFeed:
                     or any(v is None for v in references.values())):
                 raise ValueError("测外形需要同一背景的三张完整基准图和配套时间记录")
         self.model = MultiView(profile=profile, gallery=gallery, references=references)
-        self.vision = None
-        if vision_model is not None:
-            from .mlx_hint import MlxBackend
-            from .visual_hint import LocalVision
-            self.vision = LocalVision(MlxBackend(vision_model), timeout_s=42.)
+        self.vision = vision
         self.last_capture = {}
         self.previous = None
 

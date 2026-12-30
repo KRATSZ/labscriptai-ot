@@ -30,10 +30,6 @@ fi
 if [[ -f "$folder/background/ref-top.jpg" ]]; then
     replay_args+=(--shape-reference "$folder/background/ref-top.jpg")
 fi
-if (( auto_open )) && [[ -x "$here/.agent-runs/generalize/mlx/bin/python" && -f "$here/.agent-runs/generalize/model/model.safetensors" ]]; then
-    echo '已启用本机视觉模型。只对当前画面提建议，不上传图片。'
-    replay_args+=(--vision-model "$here/.agent-runs/generalize/model")
-fi
 echo '正在按文件名回放。只读取本机文件，长录像需要几分钟。'
 "$here/Flex动态观察.command" replay --multiview --out "$out" "${replay_args[@]}" "$@" "$folder"
 if (( auto_open )); then
