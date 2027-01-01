@@ -1,0 +1,39 @@
+{
+  "ssh": "lab-relay.example",
+  "robot_host": "192.0.2.10",
+  "port": 31950,
+  "jupyter_port": 48888,
+  "ref_top": "local_assets/ref_top.jpg",
+  "robot_serial": "FLEX-EXAMPLE",
+  "thermocycler_serial": "TC-EXAMPLE",
+  "operator": "",
+  "calibration_kit": "../verify/calibration_kit",
+  "sentinel_profile": "local_assets/live_sentinel_profile.json",
+  "plate_inbox": "local_assets/plates",
+  "object_background": "",
+  "gallery": "",
+  "cameras": {
+    "top": {
+      "device": "example-top",
+      "width": 1280,
+      "height": 960,
+      "fps": 25,
+      "format": "NV12"
+    },
+    "front": {
+      "device": "example-front",
+      "width": 1280,
+      "height": 720,
+      "fps": 60,
+      "format": "NV12"
+    },
+    "side": {
+      "device": "example-side",
+      "width": 1280,
+      "height": 720,
+      "fps": 20,
+      "format": "NV12"
+    }
+  },
+  "camera_sha256": "REPLACE_WITH_LOCAL_SCRIPT_SHA256"
+}

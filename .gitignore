@@ -23,3 +23,7 @@ runs/self-recovery/artifacts/
 servers/opentrons-mcp/test/fixtures/harness/*.analysis.json
 
 .venv-ot2/
+
+# CheckBench private site and capture script
+/scripts/flex-physical-agi/checkbench/site_local.json
+/scripts/flex-physical-agi/checkbench/local_assets/
